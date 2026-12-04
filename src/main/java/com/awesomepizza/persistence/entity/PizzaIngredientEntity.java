@@ -1,10 +1,11 @@
 package com.awesomepizza.persistence.entity;
 
-import jakarta.persistence.EmbeddedId;
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
-import jakarta.persistence.ManyToOne;
 import jakarta.persistence.MapsId;
+import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -16,11 +17,15 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class PizzaIngredientEntity {
 
-    @EmbeddedId
-    private PizzaIngredientId id;
+    @Id
+    @Column(name = "pizza_name")
+    private String pizzaName;
 
-    @ManyToOne
-    @MapsId("pizzaName")
+    @OneToOne(optional = false)
+    @MapsId
     @JoinColumn(name = "pizza_name", nullable = false)
     private PizzaEntity pizza;
+
+    @Column(nullable = false, columnDefinition = "varchar(100)[]")
+    private String[] ingredients;
 }

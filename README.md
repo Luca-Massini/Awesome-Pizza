@@ -10,10 +10,10 @@
 
 ## Sviluppo locale
 
-### Kafka
+### Avvio
 
-Dalla root del progetto, avvia Kafka, crea il topic e avvia l'applicazione
-Spring Boot con PowerShell:
+Dalla root del progetto, avvia PostgreSQL e Kafka, crea il topic e avvia
+l'applicazione Spring Boot con PowerShell:
 
 ```powershell
 .\scripts\start-local.ps1
@@ -36,10 +36,21 @@ bash ./scripts/start-local.sh
 
 Entrambi gli script:
 
-1. avviano Kafka in background;
-2. attendono che il broker sia disponibile;
+1. avviano PostgreSQL e Kafka in background;
+2. attendono che entrambi siano disponibili;
 3. creano il topic `awesome-pizza.orders` se non esiste;
-4. avviano l'applicazione con Maven Wrapper o Maven.
+4. eseguono `clean install` con Maven Wrapper o Maven, inclusi i test;
+5. avviano l'applicazione solo se la build ha successo.
+
+All'avvio dell'applicazione Flyway crea lo schema, inclusa la tabella `outbox`,
+e inserisce il catalogo iniziale. Le migrazioni vengono applicate una sola volta
+per database. L'outbox non è ancora collegata alla creazione degli ordini
+né a un publisher Kafka.
+
+NB: Se hai già avviato una versione locale precedente con migrazioni diverse,
+Flyway segnalerà una differenza nei checksum: queste migrazioni iniziali
+richiedono un database nuovo e vuoto. Il volume PostgreSQL esistente conserva
+i suoi dati e non viene aggiornato automaticamente modificando gli script.
 
 L'applicazione sarà disponibile su:
 
@@ -49,10 +60,23 @@ http://localhost:8080
 
 Per fermare l'applicazione, premi `Ctrl+C` nel terminale in cui è in esecuzione.
 
-Per avviare manualmente solo Kafka:
+Per avviare manualmente PostgreSQL e Kafka:
 
 ```bash
 docker compose up -d
+```
+
+Le impostazioni predefinite, destinate solo allo sviluppo locale, sono:
+host `localhost`, porta `5432`, database `awesomepizza`, utente `awesomepizza`
+e password `awesomepizza`. Possono essere cambiate tramite le variabili
+`POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` e `POSTGRES_PASSWORD`, impostate
+nell'ambiente prima di avviare sia Compose sia l'applicazione.
+
+Per accedere al database, dopo aver avviato anche l'applicazione almeno una
+volta per eseguire le migrazioni:
+
+```bash
+docker compose exec postgres psql -U awesomepizza -d awesomepizza
 ```
 
 Controlla i log:
@@ -73,7 +97,8 @@ Ferma il container mantenendo i dati:
 docker compose down
 ```
 
-Ferma il container e cancella anche i volumi:
+Ferma i container e cancella anche i volumi, **inclusi tutti i dati PostgreSQL
+e Kafka**:
 
 ```bash
 docker compose down -v
