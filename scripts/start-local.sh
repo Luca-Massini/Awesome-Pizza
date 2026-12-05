@@ -30,7 +30,7 @@ docker compose build orders-service kitchen-service
 
 show_phase "FASE 5: AVVIO DEI MICROSERVIZI, DATABASE E KAFKA"
 if ! docker compose up -d --no-build --wait --wait-timeout 240; then
-    docker compose logs --tail 100 orders-service kitchen-service kafka
+    docker compose logs --tail 100 orders-service kitchen-service kafka debezium debezium-init
     exit 1
 fi
 

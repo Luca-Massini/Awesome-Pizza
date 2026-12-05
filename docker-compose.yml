@@ -1,6 +1,7 @@
 services:
   orders-db:
     image: postgres:16
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=10", "-c", "max_wal_senders=10"]
     environment:
       POSTGRES_DB: orders
       POSTGRES_USER: orders
@@ -69,6 +70,51 @@ services:
       - |
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic awesome-pizza.orders --partitions 1 --replication-factor 1
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic awesome-pizza.kitchen-events --partitions 1 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic awesome-pizza.connect.configs --partitions 1 --replication-factor 1 --config cleanup.policy=compact
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic awesome-pizza.connect.offsets --partitions 1 --replication-factor 1 --config cleanup.policy=compact
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic awesome-pizza.connect.status --partitions 1 --replication-factor 1 --config cleanup.policy=compact
+
+  debezium:
+    image: quay.io/debezium/connect:3.0.0.Final
+    environment:
+      BOOTSTRAP_SERVERS: kafka:29092
+      GROUP_ID: awesome-pizza-connect
+      CONFIG_STORAGE_TOPIC: awesome-pizza.connect.configs
+      OFFSET_STORAGE_TOPIC: awesome-pizza.connect.offsets
+      STATUS_STORAGE_TOPIC: awesome-pizza.connect.status
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_CONFIG_PROVIDERS: env
+      CONNECT_CONFIG_PROVIDERS_ENV_CLASS: org.apache.kafka.common.config.provider.EnvVarConfigProvider
+      ORDERS_DB_PASSWORD: ${ORDERS_DB_PASSWORD:-orders-local}
+      OFFSET_FLUSH_INTERVAL_MS: 1000
+    ports:
+      - "127.0.0.1:8083:8083"
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent http://localhost:8083/connectors >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  debezium-init:
+    image: curlimages/curl:8.12.1
+    volumes:
+      - ./debezium:/config:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        tr -d '\r' < /config/register-orders.sh > /tmp/register-orders.sh
+        exec /bin/sh /tmp/register-orders.sh
+    depends_on:
+      debezium:
+        condition: service_healthy
+      orders-service:
+        condition: service_healthy
 
   orders-service:
     build:

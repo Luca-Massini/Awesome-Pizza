@@ -35,7 +35,7 @@ if ($LASTEXITCODE -ne 0) { throw "Build delle immagini dei microservizi fallita.
 Show-Phase "FASE 5: AVVIO DEI MICROSERVIZI, DATABASE E KAFKA"
 docker compose up -d --no-build --wait --wait-timeout 240
 if ($LASTEXITCODE -ne 0) {
-    docker compose logs --tail 100 orders-service kitchen-service kafka
+    docker compose logs --tail 100 orders-service kitchen-service kafka debezium debezium-init
     throw "Avvio fallito o servizi non pronti."
 }
 
