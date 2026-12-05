@@ -1,196 +1,160 @@
-# Awesome-Pizza
+# Awesome Pizza
 
-## Outbox Kitchen e Debezium
+Awesome Pizza gestisce gli ordini di una pizzeria senza richiedere la
+registrazione dei clienti. Il cliente ordina le pizze, riceve un codice ordine
+e potrà seguirne lo stato fino al completamento. Il pizzaiolo potrà consultare
+la coda, prendere in carico un ordine alla volta e completarlo prima di passare
+al successivo.
 
-Kitchen registra ordine `CONFIRMED`, evento ricevuto e `ORDER_CONFIRMED` nella
-stessa transazione. Le riconsegne sono riconosciute tramite `eventId`; l'offset
-Kafka viene confermato dopo il commit DB.
+- **Microservizio Orders (`orders-service`)**: gestisce la creazione degli ordini
+  ed espone le API per consultarne lo stato.
+- **Microservizio Kitchen (`kitchen-service`)**: riceve gli ordini ed espone le API
+  per la gestione della coda del pizzaiolo.
 
-Lo stesso worker Debezium ospita due connettori indipendenti:
-`orders-outbox` e `kitchen-outbox`. Il secondo legge solo `public.outbox` del
-database Kitchen e pubblica su `awesome-pizza.kitchen-events`, con chiave
-`order_id`, contenuto JSON di `payload` e header `eventId` / `eventType`.
-Slot e publication sono dedicati a Kitchen; le password arrivano dall'ambiente.
+## Prerequisiti
 
-`debezium/register-outbox.sh orders|kitchen` registra il connettore e attende
-che connettore e task siano `RUNNING`. I due servizi init di Compose lo eseguono
-dopo le migrazioni dei rispettivi servizi; gli script di avvio ne attendono l'esito.
+- **Java 21** e **Maven 3.9+** disponibili nel PATH.
+- **Docker con Docker Compose**, con supporto al comando `docker compose wait`.
+  Su Windows/macOS, Docker Desktop deve essere avviato.
+- **PowerShell** per lo script Windows oppure **Bash** su Linux, macOS o Git Bash.
 
-Al prossimo avvio Compose ricrea Kitchen DB con WAL logico, conservando il volume.
-Non occorre cancellare dati. Il primo snapshot include anche gli eventi outbox
-esistenti; la consegna resta at-least-once e `published_at` non viene aggiornato.
-Il consumer delle conferme nel servizio Orders non e ancora implementato.
+## Avvio del progetto
 
-## Requisiti
+Eseguire dalla root del repository.
 
-- Java 21 (compatibile con Java 17+).
-- Maven 3.9 o Maven Wrapper.
-- Docker Desktop su Windows/macOS oppure Docker Engine e Docker Compose su Linux.
-- Bash su macOS/Linux; su Windows è possibile usare Git Bash o WSL.
-- PowerShell 7 per utilizzare lo script `.ps1` su Windows, macOS o Linux.
-
-## Sviluppo locale
-
-### Avvio
-
-Dalla root del progetto, avvia PostgreSQL e Kafka, crea il topic e avvia
-l'applicazione Spring Boot con PowerShell:
+**Windows — PowerShell:**
 
 ```powershell
 .\scripts\start-local.ps1
 ```
 
-Su macOS/Linux, con PowerShell 7:
-
-```bash
-pwsh ./scripts/start-local.ps1
-```
-
-Lo script PowerShell è compatibile con Windows, macOS e Linux tramite
-PowerShell 7 (`pwsh`).
-
-Da Git Bash:
+**Bash — Linux, macOS o Git Bash su Windows:**
 
 ```bash
 bash ./scripts/start-local.sh
 ```
 
-Entrambi gli script:
+Gli script eseguono build e test, costruiscono le immagini e avviano i due
+microservizi, PostgreSQL, Kafka e Debezium, attendendo la registrazione dei
+connettori. Le migrazioni dei database vengono applicate automaticamente.
 
-1. avviano PostgreSQL e Kafka in background;
-2. attendono che entrambi siano disponibili;
-3. creano il topic `awesome-pizza.orders` se non esiste;
-4. eseguono `clean install` con Maven Wrapper o Maven, inclusi i test;
-5. avviano l'applicazione solo se la build ha successo.
+| Microservizio | URL locale predefinito |
+|---|---|
+| Orders | `http://localhost:8080` |
+| Kitchen | `http://localhost:8081` |
 
-All'avvio dell'applicazione Flyway crea lo schema, inclusa la tabella `outbox`,
-e inserisce il catalogo iniziale. Le migrazioni vengono applicate una sola volta
-per database. L'outbox non è ancora collegata alla creazione degli ordini
-né a un publisher Kafka.
+Le porte possono essere modificate tramite `ORDERS_PORT` e `KITCHEN_PORT` in `.env`.
 
-NB: Se hai già avviato una versione locale precedente con migrazioni diverse,
-Flyway segnalerà una differenza nei checksum: queste migrazioni iniziali
-richiedono un database nuovo e vuoto. Il volume PostgreSQL esistente conserva
-i suoi dati e non viene aggiornato automaticamente modificando gli script.
+Per vedere i log:
 
-L'applicazione sarà disponibile su:
-
-```text
-http://localhost:8080
+```sh
+docker compose logs -f orders-service kitchen-service
 ```
 
-Per fermare l'applicazione, premi `Ctrl+C` nel terminale in cui è in esecuzione.
+Per fermare il progetto **senza cancellare i dati**:
 
-Per avviare manualmente PostgreSQL e Kafka:
-
-```bash
-docker compose up -d
-```
-
-Le impostazioni predefinite, destinate solo allo sviluppo locale, sono:
-host `localhost`, porta `5432`, database `awesomepizza`, utente `awesomepizza`
-e password `awesomepizza`. Possono essere cambiate tramite le variabili
-`POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` e `POSTGRES_PASSWORD`, impostate
-nell'ambiente prima di avviare sia Compose sia l'applicazione.
-
-Per accedere al database, dopo aver avviato anche l'applicazione almeno una
-volta per eseguire le migrazioni:
-
-```bash
-docker compose exec postgres psql -U awesomepizza -d awesomepizza
-```
-
-Controlla i log:
-
-```bash
-docker compose logs -f kafka
-```
-
-Crea il topic degli ordini:
-
-```bash
-docker exec awesome-pizza-kafka /opt/kafka/bin/kafka-topics.sh --create --if-not-exists --topic awesome-pizza.orders --bootstrap-server localhost:9092 --partitions 1 --replication-factor 1
-```
-
-Ferma il container mantenendo i dati:
-
-```bash
+```sh
 docker compose down
 ```
 
-Ferma i container e cancella anche i volumi, **inclusi tutti i dati PostgreSQL
-e Kafka**:
+## API
 
-```bash
-docker compose down -v
+I body di richiesta e risposta sono JSON, salvo gli stream SSE
+(`text/event-stream`). `orderId` identifica l'ordine ed è restituito dalla POST
+di creazione.
+
+**Stato attuale:** solo `POST /api/v1/orders` è implementato. Gli altri endpoint
+sono stub e restituiscono `501 Not Implemented` con:
+
+```json
+{
+  "code": "NOT_IMPLEMENTED",
+  "message": "Not implemented yet"
+}
 ```
 
-## API REST
+Per gli endpoint stub, gli output descritti sotto rappresentano i contratti
+previsti, non risposte già disponibili.
 
-Base URL:
+### Orders — ordini cliente
 
-```text
-/api/v1
-```
+Base URL locale: `http://localhost:8080`.
 
-### Ordini cliente
+| Metodo | Endpoint | Descrizione | Input | Output di successo |
+|---|---|---|---|---|
+| POST | `/api/v1/orders` | Crea un ordine | Body con lista `items`, ciascuno con `pizza` e `quantity` | `202 Accepted`: `orderId` e `status` |
+| GET | `/api/v1/orders/{orderId}` | Consulta lo stato dell'ordine | `orderId` nel percorso, nessun body | `200 OK`: `orderId` e `status` |
+| GET | `/api/v1/orders/{orderId}/stream` | Segue gli aggiornamenti dello stato | `orderId` nel percorso, nessun body | `200 OK`: connessione SSE; formato degli eventi non ancora definito |
 
-| Metodo | Endpoint | Descrizione |
-|---|---|---|
-| `POST` | `/orders` | Accetta un nuovo ordine e restituisce `202 Accepted` |
-| `GET` | `/orders/{orderId}` | Restituisce lo stato dell'ordine |
-| `GET` | `/orders/{orderId}/stream` | Stream SSE degli aggiornamenti dell'ordine |
+#### Creazione ordine
 
-Payload per la creazione:
+La lista `items` deve contenere almeno una voce. Ogni voce richiede un nome
+`pizza` non vuoto e una `quantity` intera maggiore di zero. Pizze inesistenti
+o fuori menu comportano il rifiuto dell'intero ordine con `400 Bad Request`.
+
+Esempio di input:
 
 ```json
 {
   "items": [
-    {
-      "pizza": "Margherita",
-      "quantity": 2
-    }
+    { "pizza": "Margherita", "quantity": 2 },
+    { "pizza": "Marinara", "quantity": 1 }
   ]
 }
 ```
 
-Risposta di accettazione:
+Esempio di output (`202 Accepted`):
 
 ```json
 {
-  "orderId": "ORD-123",
-  "status": "RECEIVED"
+  "orderId": "64b7af4f-3b3c-4ce1-8088-a447df61c795",
+  "status": "PENDING_CONFIRMATION"
 }
 ```
 
-### Ordini pizzaiolo
+L'accettazione non indica che le pizze siano pronte. Gli stati definiti sono
+`PENDING_CONFIRMATION`, `CONFIRMED`, `IN_PREPARATION` e `COMPLETED`.
+La consultazione e gli aggiornamenti dello stato via API non sono ancora implementati.
 
-| Metodo | Endpoint | Descrizione |
-|---|---|---|
-| `GET` | `/pizzaiolo/orders` | Restituisce la coda degli ordini |
-| `GET` | `/pizzaiolo/orders/stream` | Stream SSE degli aggiornamenti della coda |
-| `POST` | `/pizzaiolo/orders/claim-next` | Prende in carico il prossimo ordine disponibile |
-| `POST` | `/pizzaiolo/orders/{orderId}/complete` | Completa l'ordine indicato |
+### Kitchen — ordini pizzaiolo
 
-Risposta di presa in carico:
+Base URL locale: `http://localhost:8081`.
+
+| Metodo | Endpoint | Descrizione | Input | Output di successo previsto |
+|---|---|---|---|---|
+| GET | `/api/v1/pizzaiolo/orders` | Consulta la coda degli ordini | Nessun body | `200 OK`: lista di oggetti con `orderId` e `status` |
+| GET | `/api/v1/pizzaiolo/orders/stream` | Segue gli aggiornamenti della coda | Nessun body | `200 OK`: connessione SSE; formato degli eventi non ancora definito |
+| POST | `/api/v1/pizzaiolo/orders/claim-next` | Prende in carico il prossimo ordine disponibile | Nessun body | `200 OK`: `orderId`, `status` e lista `pizzas` |
+| POST | `/api/v1/pizzaiolo/orders/{orderId}/complete` | Segna l'ordine come completato | `orderId` nel percorso, nessun body | `200 OK`: `orderId` e `status` |
+
+Esempio di output previsto per la coda:
+
+```json
+[
+  {
+    "orderId": "64b7af4f-3b3c-4ce1-8088-a447df61c795",
+    "status": "CONFIRMED"
+  }
+]
+```
+
+Esempio di output previsto per la presa in carico:
 
 ```json
 {
-  "orderId": "ORD-123",
+  "orderId": "64b7af4f-3b3c-4ce1-8088-a447df61c795",
   "status": "IN_PREPARATION",
   "pizzas": [
     {
       "name": "Margherita",
       "quantity": 2,
-      "ingredients": [
-        "pomodoro",
-        "mozzarella",
-        "basilico"
-      ]
+      "ingredients": ["pomodoro", "mozzarella", "basilico"]
     }
   ]
 }
 ```
 
-Gli endpoint sono attualmente collegati a command stub e restituiscono
-`NOT_IMPLEMENTED` fino all'implementazione della logica applicativa.
+Ogni pizza contiene nome, quantità e ingredienti necessari alla preparazione.
+Il completamento prevede una risposta con lo stesso `orderId` e stato `COMPLETED`.
+Il comportamento in caso di coda vuota o ordine non completabile sarà definito
+con l'implementazione di questi endpoint.
