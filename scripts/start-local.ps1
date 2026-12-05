@@ -1,96 +1,47 @@
 $ErrorActionPreference = "Stop"
+Set-Location (Split-Path -Parent $PSScriptRoot)
 
-$projectRoot = Split-Path -Parent $PSScriptRoot
-Set-Location $projectRoot
-
-$containerName = "awesome-pizza-kafka"
-$topicName = "awesome-pizza.orders"
-
-function Show-Phase($message) {
-    Write-Host "`n`n========================================"
-    Write-Host $message
-    Write-Host "========================================`n`n"
+function Show-Phase([string]$message) {
+    Write-Host "`n$message`n"
 }
 
-Show-Phase "FASE 1: VERIFICA DEI PREREQUISITI DOCKER"
+Show-Phase "FASE 1: VERIFICA DEI PREREQUISITI"
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
-    throw "Docker non è installato o non è disponibile nel PATH."
+    throw "Docker non disponibile nel PATH."
 }
-
 docker compose version *> $null
-if ($LASTEXITCODE -ne 0) {
-    throw "Docker Compose non è disponibile."
-}
-
-Show-Phase "FASE 2: AVVIO DI POSTGRESQL E KAFKA"
-docker compose up -d kafka postgres
-if ($LASTEXITCODE -ne 0) {
-    throw "Impossibile avviare Kafka e PostgreSQL con Docker Compose."
-}
-
-Show-Phase "FASE 3: ATTESA DI POSTGRESQL"
-$postgresReady = $false
-for ($attempt = 1; $attempt -le 60; $attempt++) {
-    & docker compose exec -T postgres sh -c 'pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' *> $null
-    if ($LASTEXITCODE -eq 0) {
-        $postgresReady = $true
-        break
-    }
-    Start-Sleep -Seconds 2
-}
-
-if (-not $postgresReady) {
-    docker compose logs --tail 100 postgres
-    throw "PostgreSQL non è diventato disponibile entro il tempo previsto."
-}
-
-Show-Phase "FASE 4: ATTESA DI KAFKA"
-$kafkaReady = $false
-for ($attempt = 1; $attempt -le 60; $attempt++) {
-    Start-Sleep -Seconds 2
-    Show-Phase "FASE 5: CREAZIONE DEL TOPIC KAFKA"
-    & docker exec $containerName /opt/kafka/bin/kafka-topics.sh `
-        --bootstrap-server localhost:9092 `
-        --list *> $null
-    if ($LASTEXITCODE -eq 0) {
-        $kafkaReady = $true
-        break
-    }
-}
-
-if (-not $kafkaReady) {
-    docker compose logs --tail 100 kafka
-    throw "Kafka non è diventato disponibile entro il tempo previsto."
-}
-
-& docker exec $containerName /opt/kafka/bin/kafka-topics.sh `
-    --create `
-    --if-not-exists `
-    --topic $topicName `
-    --bootstrap-server localhost:9092 `
-    --partitions 1 `
-    --replication-factor 1
-
-if ($LASTEXITCODE -ne 0) {
-    throw "Impossibile creare il topic '$topicName'."
-}
+if ($LASTEXITCODE -ne 0) { throw "Docker Compose non disponibile." }
 
 if (Test-Path ".\mvnw.cmd") {
     $maven = ".\mvnw.cmd"
-} elseif (Get-Command mvn.cmd -ErrorAction SilentlyContinue) {
-    $maven = "mvn.cmd"
 } elseif (Get-Command mvn -ErrorAction SilentlyContinue) {
     $maven = "mvn"
 } else {
     throw "Maven non trovato. Installare Maven o aggiungere Maven Wrapper al progetto."
 }
 
-Show-Phase "FASE 6: BUILD E TEST MAVEN (CLEAN INSTALL)"
-& $maven clean install
+Show-Phase "FASE 2: VERIFICA DELLA CONFIGURAZIONE DOCKER COMPOSE"
+docker compose config --quiet
+if ($LASTEXITCODE -ne 0) { throw "Configurazione Docker Compose non valida." }
+
+Show-Phase "FASE 3: BUILD E TEST DEI MICROSERVIZI"
+& $maven clean verify
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+Show-Phase "FASE 4: BUILD DELLE IMMAGINI DEI MICROSERVIZI"
+docker compose build orders-service kitchen-service
+if ($LASTEXITCODE -ne 0) { throw "Build delle immagini dei microservizi fallita." }
+
+Show-Phase "FASE 5: AVVIO DEI MICROSERVIZI, DATABASE E KAFKA"
+docker compose up -d --no-build --wait --wait-timeout 240
 if ($LASTEXITCODE -ne 0) {
-    exit $LASTEXITCODE
+    docker compose logs --tail 100 orders-service kitchen-service kafka
+    throw "Avvio fallito o servizi non pronti."
 }
 
-Show-Phase "FASE 7: AVVIO DEL MICROSERVIZIO"
-& $maven spring-boot:run
-exit $LASTEXITCODE
+Show-Phase "FASE 6: VERIFICA DELLO STATO DEI SERVIZI"
+docker compose ps
+if ($LASTEXITCODE -ne 0) { throw "Impossibile verificare lo stato dei servizi." }
+Write-Host "Servizi pronti. Porte configurabili in .env (default Orders 8080, Kitchen 8081)."
+Write-Host "Log: docker compose logs -f orders-service kitchen-service"
+Write-Host "Arresto, senza cancellare dati: .\scripts\stop-local.ps1"
