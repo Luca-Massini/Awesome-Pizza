@@ -35,8 +35,14 @@ if ($LASTEXITCODE -ne 0) { throw "Build delle immagini dei microservizi fallita.
 Show-Phase "FASE 5: AVVIO DEI MICROSERVIZI, DATABASE E KAFKA"
 docker compose up -d --no-build --wait --wait-timeout 240
 if ($LASTEXITCODE -ne 0) {
-    docker compose logs --tail 100 orders-service kitchen-service kafka debezium debezium-init
+    docker compose logs --tail 100 orders-service kitchen-service kafka debezium debezium-init debezium-kitchen-init
     throw "Avvio fallito o servizi non pronti."
+}
+
+docker compose wait debezium-init debezium-kitchen-init
+if ($LASTEXITCODE -ne 0) {
+    docker compose logs --tail 100 debezium debezium-init debezium-kitchen-init
+    throw "Registrazione dei connettori Debezium fallita."
 }
 
 Show-Phase "FASE 6: VERIFICA DELLO STATO DEI SERVIZI"

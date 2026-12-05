@@ -18,6 +18,7 @@ services:
 
   kitchen-db:
     image: postgres:16
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=10", "-c", "max_wal_senders=10"]
     environment:
       POSTGRES_DB: kitchen
       POSTGRES_USER: kitchen
@@ -69,6 +70,7 @@ services:
     command:
       - |
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic awesome-pizza.orders --partitions 1 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic awesome-pizza.orders.dlt --partitions 1 --replication-factor 1
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic awesome-pizza.kitchen-events --partitions 1 --replication-factor 1
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic awesome-pizza.connect.configs --partitions 1 --replication-factor 1 --config cleanup.policy=compact
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic awesome-pizza.connect.offsets --partitions 1 --replication-factor 1 --config cleanup.policy=compact
@@ -88,6 +90,7 @@ services:
       CONNECT_CONFIG_PROVIDERS: env
       CONNECT_CONFIG_PROVIDERS_ENV_CLASS: org.apache.kafka.common.config.provider.EnvVarConfigProvider
       ORDERS_DB_PASSWORD: ${ORDERS_DB_PASSWORD:-orders-local}
+      KITCHEN_DB_PASSWORD: ${KITCHEN_DB_PASSWORD:-kitchen-local}
       OFFSET_FLUSH_INTERVAL_MS: 1000
     ports:
       - "127.0.0.1:8083:8083"
@@ -108,12 +111,27 @@ services:
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
-        tr -d '\r' < /config/register-orders.sh > /tmp/register-orders.sh
-        exec /bin/sh /tmp/register-orders.sh
+        tr -d '\r' < /config/register-outbox.sh > /tmp/register-outbox.sh
+        exec /bin/sh /tmp/register-outbox.sh orders
     depends_on:
       debezium:
         condition: service_healthy
       orders-service:
+        condition: service_healthy
+
+  debezium-kitchen-init:
+    image: curlimages/curl:8.12.1
+    volumes:
+      - ./debezium:/config:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        tr -d '\r' < /config/register-outbox.sh > /tmp/register-outbox.sh
+        exec /bin/sh /tmp/register-outbox.sh kitchen
+    depends_on:
+      debezium:
+        condition: service_healthy
+      kitchen-service:
         condition: service_healthy
 
   orders-service:

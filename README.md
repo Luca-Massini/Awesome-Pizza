@@ -1,5 +1,26 @@
 # Awesome-Pizza
 
+## Outbox Kitchen e Debezium
+
+Kitchen registra ordine `CONFIRMED`, evento ricevuto e `ORDER_CONFIRMED` nella
+stessa transazione. Le riconsegne sono riconosciute tramite `eventId`; l'offset
+Kafka viene confermato dopo il commit DB.
+
+Lo stesso worker Debezium ospita due connettori indipendenti:
+`orders-outbox` e `kitchen-outbox`. Il secondo legge solo `public.outbox` del
+database Kitchen e pubblica su `awesome-pizza.kitchen-events`, con chiave
+`order_id`, contenuto JSON di `payload` e header `eventId` / `eventType`.
+Slot e publication sono dedicati a Kitchen; le password arrivano dall'ambiente.
+
+`debezium/register-outbox.sh orders|kitchen` registra il connettore e attende
+che connettore e task siano `RUNNING`. I due servizi init di Compose lo eseguono
+dopo le migrazioni dei rispettivi servizi; gli script di avvio ne attendono l'esito.
+
+Al prossimo avvio Compose ricrea Kitchen DB con WAL logico, conservando il volume.
+Non occorre cancellare dati. Il primo snapshot include anche gli eventi outbox
+esistenti; la consegna resta at-least-once e `published_at` non viene aggiornato.
+Il consumer delle conferme nel servizio Orders non e ancora implementato.
+
 ## Requisiti
 
 - Java 21 (compatibile con Java 17+).

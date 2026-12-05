@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {
+        "kitchen.kafka.orders-consumer-enabled=false",
         "spring.flyway.enabled=false",
         "spring.datasource.url=jdbc:h2:mem:kitchen-skeleton",
         "spring.datasource.username=sa",
