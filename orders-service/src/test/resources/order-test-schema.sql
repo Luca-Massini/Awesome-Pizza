@@ -40,6 +40,9 @@ CREATE TABLE IF NOT EXISTS outbox (
     order_id VARCHAR(36) NOT NULL REFERENCES active_orders(id),
     event_type VARCHAR(100) NOT NULL,
     payload JSONB NOT NULL,
-    created_at TIMESTAMP WITH TIME ZONE NOT NULL,
-    published_at TIMESTAMP WITH TIME ZONE
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL
+);
+CREATE TABLE IF NOT EXISTS outbox_publication_confirmations (
+    event_id UUID PRIMARY KEY REFERENCES outbox(id),
+    observed_at TIMESTAMP WITH TIME ZONE NOT NULL
 );

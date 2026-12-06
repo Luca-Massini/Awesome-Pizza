@@ -1,3 +1,4 @@
+DELETE FROM outbox_publication_confirmations;
 DELETE FROM outbox;
 DELETE FROM processed_kitchen_events;
 DELETE FROM order_idempotency_keys;

@@ -65,7 +65,7 @@ class OrderCreationServiceTest {
         assertEquals(1, count("outbox"));
         assertEquals(response.orderId(), jdbc.queryForObject("select order_id from outbox", String.class));
         assertEquals("ORDER_CREATED", jdbc.queryForObject("select event_type from outbox", String.class));
-        assertNull(jdbc.queryForObject("select published_at from outbox", Object.class));
+        assertEquals(0, count("outbox_publication_confirmations"));
         assertEquals(2, jdbc.queryForObject("select quantity from active_order_items", Integer.class));
         var event = ArgumentCaptor.forClass(OutboxEvent.class);
         verify(repository).save(any(ActiveOrder.class), event.capture());

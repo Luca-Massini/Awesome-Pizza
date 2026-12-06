@@ -35,6 +35,5 @@ class OutboxEventTest {
         assertEquals("ORDER_CREATED", stored.getEventType());
         assertEquals(payload, stored.getPayload());
         assertEquals(now, stored.getCreatedAt());
-        assertNull(stored.getPublishedAt());
     }
 }

@@ -57,7 +57,7 @@ class OrderReceptionServiceTest {
         assertEquals(mapper.valueToTree(event.pizzas()), order.getValue().getPizzas());
         assertNotEquals(eventId, confirmation.getValue().getId());
         assertEquals("ORDER_CONFIRMED", confirmation.getValue().getEventType());
-        assertNull(confirmation.getValue().getPublishedAt());
+        assertEquals(0, jdbc.queryForObject("select count(*) from outbox_publication_confirmations", Integer.class));
         var payload = mapper.readTree(jdbc.queryForObject("select payload from outbox", String.class));
         assertEquals(event.orderId(), payload.get("orderId").asText());
         assertEquals("CONFIRMED", payload.get("status").asText());

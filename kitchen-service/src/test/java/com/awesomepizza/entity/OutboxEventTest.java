@@ -22,6 +22,5 @@ class OutboxEventTest {
         assertEquals("ORDER_CONFIRMED", event.getEventType());
         assertEquals(payload, event.getPayload());
         assertEquals(now, event.getCreatedAt());
-        assertNull(event.getPublishedAt());
     }
 }

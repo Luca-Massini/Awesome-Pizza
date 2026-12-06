@@ -38,9 +38,6 @@ public class OutboxEvent {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
-    @Column(name = "published_at")
-    private Instant publishedAt;
-
     public OutboxEvent(UUID id, ActiveOrder order, String eventType, JsonNode payload, Instant createdAt) {
         this.id = id;
         this.order = order;

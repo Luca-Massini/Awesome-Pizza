@@ -83,7 +83,7 @@ class KitchenQueueWorkflowTest {
         assertEquals(List.of("ORDER_CONFIRMED", "ORDER_CLAIMED", "ORDER_COMPLETED"),
                 jdbc.queryForList("select event_type from outbox order by created_at", String.class));
         assertEquals(3, jdbc.queryForObject("select count(distinct id) from outbox", Integer.class));
-        assertEquals(0, jdbc.queryForObject("select count(*) from outbox where published_at is not null", Integer.class));
+        assertEquals(0, jdbc.queryForObject("select count(*) from outbox_publication_confirmations", Integer.class));
         for (var type : List.of("ORDER_CLAIMED", "ORDER_COMPLETED")) {
             var payload = mapper.readTree(jdbc.queryForObject(
                     "select payload from outbox where event_type = ?", String.class, type));
