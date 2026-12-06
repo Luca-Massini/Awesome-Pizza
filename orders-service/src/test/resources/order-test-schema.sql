@@ -21,6 +21,11 @@ CREATE TABLE IF NOT EXISTS active_order_items (
     pizza_name VARCHAR(100) NOT NULL REFERENCES pizzas(name),
     quantity INTEGER NOT NULL CHECK (quantity > 0)
 );
+CREATE TABLE IF NOT EXISTS processed_kitchen_events (
+    id UUID PRIMARY KEY,
+    order_id VARCHAR(36) NOT NULL REFERENCES active_orders(id),
+    processed_at TIMESTAMP WITH TIME ZONE NOT NULL
+);
 CREATE TABLE IF NOT EXISTS outbox (
     id UUID PRIMARY KEY,
     order_id VARCHAR(36) NOT NULL REFERENCES active_orders(id),

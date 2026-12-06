@@ -1,4 +1,5 @@
 DELETE FROM outbox;
+DELETE FROM processed_kitchen_events;
 DELETE FROM active_order_items;
 DELETE FROM active_orders;
 DELETE FROM pizza_ingredients;

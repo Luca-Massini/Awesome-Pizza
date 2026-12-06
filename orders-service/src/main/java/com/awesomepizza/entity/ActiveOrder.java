@@ -33,6 +33,15 @@ public class ActiveOrder {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    @Column(name = "confirmed_at")
+    private Instant confirmedAt;
+
+    @Column(name = "claimed_at")
+    private Instant claimedAt;
+
+    @Column(name = "completed_at")
+    private Instant completedAt;
+
     @Version
     private long version;
 
@@ -47,5 +56,30 @@ public class ActiveOrder {
 
     public void addItem(Pizzas pizza, int quantity) {
         items.add(new ActiveOrderItem(this, pizza, quantity));
+    }
+
+    public void applyKitchenStatus(OrderStatus nextStatus, Instant occurredAt) {
+        switch (nextStatus) {
+            case CONFIRMED -> {
+                if (status != OrderStatus.PENDING_CONFIRMATION) {
+                    throw new IllegalArgumentException("Expected pending confirmation");
+                }
+                confirmedAt = java.util.Objects.requireNonNull(occurredAt);
+            }
+            case IN_PREPARATION -> {
+                if (status != OrderStatus.CONFIRMED) {
+                    throw new IllegalArgumentException("Expected confirmed order");
+                }
+                claimedAt = java.util.Objects.requireNonNull(occurredAt);
+            }
+            case COMPLETED -> {
+                if (status != OrderStatus.IN_PREPARATION) {
+                    throw new IllegalArgumentException("Expected order in preparation");
+                }
+                completedAt = java.util.Objects.requireNonNull(occurredAt);
+            }
+            default -> throw new IllegalArgumentException("Invalid kitchen status");
+        }
+        status = nextStatus;
     }
 }
