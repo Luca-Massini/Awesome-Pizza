@@ -24,6 +24,13 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import java.util.List;
 import java.util.UUID;
+import java.time.Instant;
+import java.time.Duration;
+import java.sql.Timestamp;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.ExecutionException;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -50,7 +57,7 @@ class OrderCreationServiceTest {
 
     @Test
     void commitsOrderItemsAndExactlyOneUnpublishedSnapshotEvent() throws Exception {
-        var response = service.create(request("Margherita", 2));
+        var response = service.create(UUID.randomUUID(), request("Margherita", 2));
         UUID.fromString(response.orderId());
         assertEquals(OrderStatus.PENDING_CONFIRMATION, response.status());
         assertEquals(1, count("active_orders"));
@@ -77,7 +84,7 @@ class OrderCreationServiceTest {
         for (String unavailable : List.of("Unknown", "Carbonara")) {
             var request = new CreateOrderRequest(List.of(
                     new OrderItemRequest("Margherita", 2), new OrderItemRequest(unavailable, 1)));
-            assertThrows(InvalidOrderException.class, () -> service.create(request));
+            assertThrows(InvalidOrderException.class, () -> service.create(UUID.randomUUID(), request));
         }
         assertNoWrites();
         verify(repository, never()).save(any(), any());
@@ -85,7 +92,7 @@ class OrderCreationServiceTest {
 
     @Test
     void preservesMultipleLinesIncludingRepeatedPizza() {
-        var response = service.create(new CreateOrderRequest(List.of(
+        var response = service.create(UUID.randomUUID(), new CreateOrderRequest(List.of(
                 new OrderItemRequest("Margherita", 2), new OrderItemRequest("Marinara", 1),
                 new OrderItemRequest("Margherita", 3))));
         assertNotNull(response.orderId());
@@ -99,11 +106,92 @@ class OrderCreationServiceTest {
 
     @Test
     void independentRequestsHaveDistinctOrderAndEventIds() {
-        var first = service.create(request("Margherita", 1));
-        var second = service.create(request("Margherita", 1));
+        var first = service.create(UUID.randomUUID(), request("Margherita", 1));
+        var second = service.create(UUID.randomUUID(), request("Margherita", 1));
         assertNotEquals(first.orderId(), second.orderId());
         assertEquals(2, count("active_orders"));
         assertEquals(2, jdbc.queryForObject("select count(distinct id) from outbox", Integer.class));
+    }
+
+    @Test
+    void sameKeyReplaysUntilExpiryAndCanBeReusedAfterwards() {
+        var key = UUID.randomUUID();
+        var request = request("Margherita", 1);
+        Instant before = Instant.now();
+        var first = service.create(key, request);
+        Instant after = Instant.now();
+        Instant expiry = jdbc.queryForObject("select expires_at from order_idempotency_keys where id=?",
+                Timestamp.class, key).toInstant();
+        assertFalse(expiry.isBefore(before.plus(Duration.ofHours(3)).minusMillis(1)));
+        assertFalse(expiry.isAfter(after.plus(Duration.ofHours(3)).plusMillis(1)));
+        assertEquals(first, service.create(key, request));
+        assertEquals(expiry, jdbc.queryForObject("select expires_at from order_idempotency_keys where id=?",
+                Timestamp.class, key).toInstant());
+        assertThrows(IdempotencyConflictException.class, () -> service.create(key, request("Margherita", 2)));
+        assertEquals(1, count("active_orders"));
+        assertEquals(1, count("outbox"));
+
+        jdbc.update("update order_idempotency_keys set expires_at=? where id=?",
+                Timestamp.from(Instant.now().minusSeconds(1)), key);
+        var second = service.create(key, request("Margherita", 2));
+        assertNotEquals(first.orderId(), second.orderId());
+        assertEquals(2, count("active_orders"));
+        assertEquals(2, count("outbox"));
+        assertEquals(1, count("order_idempotency_keys"));
+    }
+
+    @Test
+    void concurrentRequestsWithSameKeyCreateOnlyOneOrder() throws Exception {
+        var key = UUID.randomUUID();
+        var request = request("Margherita", 1);
+        var start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> { start.await(); return service.create(key, request); });
+            var second = executor.submit(() -> { start.await(); return service.create(key, request); });
+            start.countDown();
+            assertEquals(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS));
+        }
+        assertEquals(1, count("active_orders"));
+        assertEquals(1, count("outbox"));
+        assertEquals(1, count("order_idempotency_keys"));
+    }
+
+    @Test
+    void concurrentRequestsWithSameKeyAndDifferentPayloadConflict() throws Exception {
+        var key = UUID.randomUUID();
+        var start = new CountDownLatch(1);
+        int successes = 0;
+        int conflicts = 0;
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> { start.await(); return service.create(key, request("Margherita", 1)); });
+            var second = executor.submit(() -> { start.await(); return service.create(key, request("Margherita", 2)); });
+            start.countDown();
+            for (var result : List.of(first, second)) {
+                try {
+                    result.get(15, TimeUnit.SECONDS);
+                    successes++;
+                } catch (ExecutionException exception) {
+                    assertInstanceOf(IdempotencyConflictException.class, exception.getCause());
+                    conflicts++;
+                }
+            }
+        }
+        assertEquals(1, successes);
+        assertEquals(1, conflicts);
+        assertEquals(1, count("active_orders"));
+        assertEquals(1, count("outbox"));
+        assertEquals(1, count("order_idempotency_keys"));
+    }
+
+    @Test
+    void rejectedOrderDoesNotReserveKey() {
+        var key = UUID.randomUUID();
+        assertThrows(InvalidOrderException.class, () -> service.create(key, request("Unknown", 1)));
+        assertNoWrites();
+        var accepted = service.create(key, request("Margherita", 1));
+        assertNotNull(accepted.orderId());
+        assertEquals(1, count("active_orders"));
+        assertEquals(1, count("order_idempotency_keys"));
     }
 
     @Test
@@ -116,7 +204,7 @@ class OrderCreationServiceTest {
                     event.getPayload(), event.getCreatedAt()));
             return null;
         }).when(repository).save(any(), any());
-        assertThrows(RuntimeException.class, () -> service.create(request("Margherita", 1)));
+        assertThrows(RuntimeException.class, () -> service.create(UUID.randomUUID(), request("Margherita", 1)));
         assertNoWrites();
     }
 
@@ -132,7 +220,7 @@ class OrderCreationServiceTest {
             });
             return null;
         }).when(repository).save(any(), any());
-        assertThrows(IllegalStateException.class, () -> service.create(request("Margherita", 1)));
+        assertThrows(IllegalStateException.class, () -> service.create(UUID.randomUUID(), request("Margherita", 1)));
         assertNoWrites();
     }
 
@@ -140,7 +228,7 @@ class OrderCreationServiceTest {
     void serializationFailureDoesNotWriteAnything() {
         doThrow(new IllegalArgumentException("Cannot serialize event"))
                 .when(objectMapper).valueToTree(any(OrderCreatedEvent.class));
-        assertThrows(IllegalArgumentException.class, () -> service.create(request("Margherita", 1)));
+        assertThrows(IllegalArgumentException.class, () -> service.create(UUID.randomUUID(), request("Margherita", 1)));
         assertNoWrites();
     }
 
@@ -156,5 +244,6 @@ class OrderCreationServiceTest {
         assertEquals(0, count("active_orders"));
         assertEquals(0, count("active_order_items"));
         assertEquals(0, count("outbox"));
+        assertEquals(0, count("order_idempotency_keys"));
     }
 }

@@ -51,7 +51,7 @@ class OrderControllerTest {
 
     @Test
     void validCreationReturnsAcceptedOnlyAfterOrderAndOutboxCommit() throws Exception {
-        var result = mvc.perform(post("/api/v1/orders").contentType(MediaType.APPLICATION_JSON)
+        var result = mvc.perform(post("/api/v1/orders").header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"items\":[{\"pizza\":\"Margherita\",\"quantity\":2}]}"))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.status").value("PENDING_CONFIRMATION"))
@@ -64,6 +64,39 @@ class OrderControllerTest {
     }
 
     @Test
+    void creationRequiresValidIdempotencyKey() throws Exception {
+        String payload = "{\"items\":[{\"pizza\":\"Margherita\",\"quantity\":1}]}";
+        mvc.perform(post("/api/v1/orders").contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_IDEMPOTENCY_KEY"));
+        mvc.perform(post("/api/v1/orders").header("Idempotency-Key", "invalid")
+                        .contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_IDEMPOTENCY_KEY"));
+        verifyNoInteractions(repository);
+    }
+
+    @Test
+    void retryReturnsOriginalResponseAndDifferentPayloadConflicts() throws Exception {
+        String key = UUID.randomUUID().toString();
+        String payload = "{\"items\":[{\"pizza\":\"Margherita\",\"quantity\":1}]}";
+        var first = mvc.perform(post("/api/v1/orders").header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString();
+        var orderId = objectMapper.readTree(first).get("orderId").asText();
+        jdbc.update("update active_orders set status='CONFIRMED' where id=?", orderId);
+        mvc.perform(post("/api/v1/orders").header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isAccepted()).andExpect(content().json(first));
+        mvc.perform(post("/api/v1/orders").header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"items\":[{\"pizza\":\"Margherita\",\"quantity\":2}]}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_CONFLICT"));
+        assertEquals(1, jdbc.queryForObject("select count(*) from active_orders", Integer.class));
+        assertEquals(1, jdbc.queryForObject("select count(*) from outbox", Integer.class));
+    }
+
+    @Test
     void invalidCreationIsRejectedByValidation() throws Exception {
         for (String payload : new String[] {
                 "{\"items\":[]}", "{\"items\":null}", "{\"items\":[null]}",
@@ -73,7 +106,7 @@ class OrderControllerTest {
                 "{\"items\":[{\"pizza\":\"Margherita\",\"quantity\":-1}]}",
                 "{\"items\":[{\"pizza\":\" \",\"quantity\":1}]}",
                 "{}"}) {
-            mvc.perform(post("/api/v1/orders").contentType(MediaType.APPLICATION_JSON).content(payload))
+            mvc.perform(post("/api/v1/orders").header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON).content(payload))
                     .andExpect(status().isBadRequest());
         }
         verifyNoInteractions(repository);
@@ -85,7 +118,7 @@ class OrderControllerTest {
             String expectedCode = pizza.equals("Unknown") ? "PIZZA_NOT_FOUND" : "PIZZA_NOT_ON_MENU";
             String expectedMessage = pizza.equals("Unknown")
                     ? "Pizza does not exist: Unknown" : "Pizza is not on the menu: Carbonara";
-            mvc.perform(post("/api/v1/orders").contentType(MediaType.APPLICATION_JSON)
+            mvc.perform(post("/api/v1/orders").header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"items\":[{\"pizza\":\"Margherita\",\"quantity\":1},"
                                     + "{\"pizza\":\"" + pizza + "\",\"quantity\":1}]}"))
                     .andExpect(status().isBadRequest())
@@ -110,6 +143,7 @@ class OrderControllerTest {
             return null;
         }).when(repository).save(any(), any());
         assertThrows(ServletException.class, () -> mvc.perform(post("/api/v1/orders")
+                .header("Idempotency-Key", UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"items\":[{\"pizza\":\"Margherita\",\"quantity\":1}]}")));
         assertEquals(0, jdbc.queryForObject("select count(*) from active_orders", Integer.class));

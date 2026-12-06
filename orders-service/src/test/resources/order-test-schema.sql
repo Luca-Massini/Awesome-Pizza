@@ -21,6 +21,15 @@ CREATE TABLE IF NOT EXISTS active_order_items (
     pizza_name VARCHAR(100) NOT NULL REFERENCES pizzas(name),
     quantity INTEGER NOT NULL CHECK (quantity > 0)
 );
+CREATE TABLE IF NOT EXISTS order_idempotency_keys (
+    id UUID PRIMARY KEY,
+    request_payload TEXT,
+    order_id VARCHAR(36) REFERENCES active_orders(id),
+    expires_at TIMESTAMP WITH TIME ZONE,
+    CHECK ((request_payload IS NULL AND order_id IS NULL AND expires_at IS NULL)
+        OR (request_payload IS NOT NULL AND order_id IS NOT NULL AND expires_at IS NOT NULL))
+);
+CREATE ALIAS IF NOT EXISTS clock_timestamp FOR "com.awesomepizza.TestClock.now";
 CREATE TABLE IF NOT EXISTS processed_kitchen_events (
     id UUID PRIMARY KEY,
     order_id VARCHAR(36) NOT NULL REFERENCES active_orders(id),

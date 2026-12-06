@@ -1,6 +1,7 @@
 package com.awesomepizza.command;
 
 import com.awesomepizza.dto.CreateOrderRequest;
+import com.awesomepizza.dto.CreateOrderOperation;
 import com.awesomepizza.dto.OrderAcceptedResponse;
 import com.awesomepizza.dto.OrderItemRequest;
 import com.awesomepizza.dto.OrderStatus;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -37,13 +39,15 @@ class CreateOrderCommandTest {
     @Test
     void validRequestDelegatesToService() {
         var request = new CreateOrderRequest(List.of(new OrderItemRequest("Margherita", 2)));
+        var key = UUID.randomUUID();
+        var operation = new CreateOrderOperation(key.toString(), request);
         var response = new OrderAcceptedResponse("order-1", OrderStatus.PENDING_CONFIRMATION);
-        when(service.create(request)).thenReturn(response);
+        when(service.create(key, request)).thenReturn(response);
 
-        assertTrue(command.canExecute(request));
+        assertTrue(command.canExecute(operation));
         verifyNoInteractions(service);
-        assertSame(response, command.execute(request).data());
-        verify(service).create(request);
+        assertSame(response, command.execute(operation).data());
+        verify(service).create(key, request);
     }
 
     @Test
@@ -56,8 +60,9 @@ class CreateOrderCommandTest {
                 new CreateOrderRequest(List.of(new OrderItemRequest("Margherita", 0))),
                 new CreateOrderRequest(List.of(new OrderItemRequest("Margherita", -1))));
         for (var request : requests) {
-            assertFalse(command.canExecute(request));
-            var result = command.execute(request);
+            var operation = new CreateOrderOperation(UUID.randomUUID().toString(), request);
+            assertFalse(command.canExecute(operation));
+            var result = command.execute(operation);
             assertFalse(result.isSuccess());
             assertEquals("INVALID_ORDER", result.error().code());
         }
@@ -67,8 +72,19 @@ class CreateOrderCommandTest {
     @Test
     void persistenceFailurePropagatesInsteadOfReturningSuccess() {
         var request = new CreateOrderRequest(List.of(new OrderItemRequest("Margherita", 1)));
+        var key = UUID.randomUUID();
         var failure = new IllegalStateException("Commit failed");
-        when(service.create(request)).thenThrow(failure);
-        assertSame(failure, assertThrows(IllegalStateException.class, () -> command.execute(request)));
+        when(service.create(key, request)).thenThrow(failure);
+        assertSame(failure, assertThrows(IllegalStateException.class,
+                () -> command.execute(new CreateOrderOperation(key.toString(), request))));
+    }
+
+    @Test
+    void rejectsMissingAndInvalidKeys() {
+        var request = new CreateOrderRequest(List.of(new OrderItemRequest("Margherita", 1)));
+        for (String key : Arrays.asList(null, "", " ", "not-a-uuid", "1-1-1-1-1")) {
+            assertEquals("INVALID_IDEMPOTENCY_KEY", command.execute(new CreateOrderOperation(key, request)).error().code());
+        }
+        verifyNoInteractions(service);
     }
 }

@@ -3,18 +3,21 @@ package com.awesomepizza.service;
 import com.awesomepizza.dto.CreateOrderRequest;
 import com.awesomepizza.dto.OrderAcceptedResponse;
 import com.awesomepizza.dto.OrderItemRequest;
+import com.awesomepizza.dto.OrderStatus;
 import com.awesomepizza.entity.ActiveOrder;
 import com.awesomepizza.entity.OutboxEvent;
 import com.awesomepizza.entity.Pizzas;
 import com.awesomepizza.event.OrderCreatedEvent;
 import com.awesomepizza.event.OrderCreatedEvent.PizzaSnapshot;
 import com.awesomepizza.repository.OrderCreationRepository;
+import com.awesomepizza.repository.OrderIdempotencyRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,15 +27,27 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class OrderCreationService {
     private final OrderCreationRepository repository;
+    private final OrderIdempotencyRepository idempotencyRepository;
     private final ObjectMapper objectMapper;
 
     @Transactional
-    public OrderAcceptedResponse create(CreateOrderRequest request) {
+    public OrderAcceptedResponse create(UUID idempotencyKey, CreateOrderRequest request) {
+        String payload = objectMapper.valueToTree(request).toString();
+        var existing = idempotencyRepository.lock(idempotencyKey);
+        Instant now = idempotencyRepository.currentTime();
+        if (existing.expiresAt() != null && existing.expiresAt().isAfter(now)) {
+            if (!existing.payload().equals(payload)) {
+                throw new IdempotencyConflictException();
+            }
+            return new OrderAcceptedResponse(existing.orderId(), OrderStatus.PENDING_CONFIRMATION);
+        }
         Map<String, Pizzas> catalog = loadAvailablePizzas(request.items());
         ActiveOrder order = createOrder(request.items(), catalog);
         OutboxEvent event = createOutboxEvent(order, request.items(), catalog);
 
         repository.save(order, event);
+        idempotencyRepository.save(idempotencyKey, payload, order.getId(),
+                idempotencyRepository.currentTime().plus(Duration.ofHours(3)));
         return new OrderAcceptedResponse(order.getId(), order.getStatus());
     }
 
