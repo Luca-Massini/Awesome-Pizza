@@ -2,22 +2,24 @@ package com.awesomepizza.command;
 
 import com.awesomepizza.dto.ClaimedOrderResponse;
 import com.awesomepizza.command.architecture.AbstractCommand;
-import com.awesomepizza.command.architecture.CommandError;
 import com.awesomepizza.command.architecture.CommandValidationOutcome;
 import org.springframework.stereotype.Component;
+import com.awesomepizza.service.ClaimNextOrderService;
+import lombok.RequiredArgsConstructor;
 
 @Component
+@RequiredArgsConstructor
 public class ClaimNextOrderCommand
         extends AbstractCommand<Void, ClaimedOrderResponse> {
+    private final ClaimNextOrderService service;
 
     @Override
     protected CommandValidationOutcome validate(Void input) {
-        return CommandValidationOutcome.failure(
-                new CommandError("NOT_IMPLEMENTED", "Not implemented yet"));
+        return CommandValidationOutcome.success();
     }
 
     @Override
     protected ClaimedOrderResponse executeInternal(Void input) {
-        throw new UnsupportedOperationException("Not implemented yet");
+        return service.claimNext();
     }
 }

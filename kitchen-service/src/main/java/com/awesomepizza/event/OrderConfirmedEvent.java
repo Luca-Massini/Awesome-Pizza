@@ -6,7 +6,7 @@ import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
 
-public record OrderConfirmedEvent(String orderId, OrderStatus status, Instant occurredAt, int sequence) {
+public record OrderConfirmedEvent(String orderId, OrderStatus status, Instant occurredAt) {
     public static final String TYPE = "ORDER_CONFIRMED";
 
     public OrderConfirmedEvent {
@@ -14,12 +14,12 @@ public record OrderConfirmedEvent(String orderId, OrderStatus status, Instant oc
             throw new IllegalArgumentException("Order ID must be a canonical UUID");
         }
         Objects.requireNonNull(occurredAt, "Confirmation timestamp is required");
-        if (status != OrderStatus.CONFIRMED || sequence != 1) {
-            throw new IllegalArgumentException("Confirmation requires CONFIRMED status and sequence 1");
+        if (status != OrderStatus.CONFIRMED) {
+            throw new IllegalArgumentException("Confirmation requires CONFIRMED status");
         }
     }
 
     public OrderConfirmedEvent(String orderId, Instant occurredAt) {
-        this(orderId, OrderStatus.CONFIRMED, occurredAt, 1);
+        this(orderId, OrderStatus.CONFIRMED, occurredAt);
     }
 }

@@ -48,7 +48,6 @@ class OrderReceptionServiceTest {
 
         assertCounts(1);
         assertEquals("CONFIRMED", jdbc.queryForObject("select status from kitchen_orders", String.class));
-        assertEquals(1, jdbc.queryForObject("select sequence from kitchen_orders", Integer.class));
         assertEquals(event.orderId(), jdbc.queryForObject("select order_id from kitchen_processed_events", String.class));
         assertEquals(eventId, jdbc.queryForObject("select id from kitchen_processed_events", UUID.class));
         var order = ArgumentCaptor.forClass(KitchenOrder.class);
@@ -62,7 +61,7 @@ class OrderReceptionServiceTest {
         var payload = mapper.readTree(jdbc.queryForObject("select payload from outbox", String.class));
         assertEquals(event.orderId(), payload.get("orderId").asText());
         assertEquals("CONFIRMED", payload.get("status").asText());
-        assertEquals(1, payload.get("sequence").asInt());
+        assertFalse(payload.has("sequence"));
         assertEquals(mapper.valueToTree(order.getValue().getConfirmedAt()), payload.get("occurredAt"));
     }
 
@@ -71,7 +70,7 @@ class OrderReceptionServiceTest {
         var eventId = UUID.randomUUID();
         var event = event();
         service.receive(eventId, event);
-        jdbc.update("update kitchen_orders set status='COMPLETED', sequence=3 where id=?", event.orderId());
+        jdbc.update("update kitchen_orders set status='COMPLETED' where id=?", event.orderId());
         service.receive(eventId, event);
         assertCounts(1);
         assertEquals("COMPLETED", jdbc.queryForObject("select status from kitchen_orders", String.class));

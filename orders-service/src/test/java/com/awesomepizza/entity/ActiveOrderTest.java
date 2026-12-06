@@ -32,7 +32,6 @@ class ActiveOrderTest {
         var stored = entityManager.find(ActiveOrder.class, order.getId());
         assertEquals(OrderStatus.PENDING_CONFIRMATION, stored.getStatus());
         assertEquals(now, stored.getCreatedAt());
-        assertEquals(0, stored.getKitchenSequence());
         assertEquals(0, stored.getVersion());
         assertEquals(1, stored.getItems().size());
         assertEquals(2, stored.getItems().getFirst().getQuantity());

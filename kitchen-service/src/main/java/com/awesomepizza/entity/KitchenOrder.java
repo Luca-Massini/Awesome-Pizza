@@ -39,8 +39,11 @@ public class KitchenOrder {
     @Column(name = "confirmed_at", nullable = false)
     private Instant confirmedAt;
 
-    @Column(nullable = false)
-    private int sequence;
+    @Column(name = "claimed_at")
+    private Instant claimedAt;
+
+    @Column(name = "completed_at")
+    private Instant completedAt;
 
     @Version
     private long version;
@@ -51,6 +54,21 @@ public class KitchenOrder {
         this.createdAt = createdAt;
         this.confirmedAt = confirmedAt;
         status = OrderStatus.CONFIRMED;
-        sequence = 1;
+    }
+
+    public void claim(Instant now) {
+        if (status != OrderStatus.CONFIRMED) {
+            throw new IllegalStateException("Only confirmed orders can be claimed");
+        }
+        claimedAt = java.util.Objects.requireNonNull(now);
+        status = OrderStatus.IN_PREPARATION;
+    }
+
+    public void complete(Instant now) {
+        if (status != OrderStatus.IN_PREPARATION) {
+            throw new IllegalStateException("Only orders in preparation can be completed");
+        }
+        completedAt = java.util.Objects.requireNonNull(now);
+        status = OrderStatus.COMPLETED;
     }
 }

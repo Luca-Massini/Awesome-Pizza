@@ -33,9 +33,6 @@ public class ActiveOrder {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
-    @Column(name = "kitchen_sequence", nullable = false)
-    private long kitchenSequence;
-
     @Version
     private long version;
 

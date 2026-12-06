@@ -13,7 +13,6 @@ CREATE TABLE IF NOT EXISTS active_orders (
     confirmed_at TIMESTAMP WITH TIME ZONE,
     claimed_at TIMESTAMP WITH TIME ZONE,
     completed_at TIMESTAMP WITH TIME ZONE,
-    kitchen_sequence BIGINT NOT NULL DEFAULT 0 CHECK (kitchen_sequence BETWEEN 0 AND 3),
     version BIGINT NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS active_order_items (

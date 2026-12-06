@@ -8,10 +8,6 @@ CREATE TABLE IF NOT EXISTS kitchen_orders (
     confirmed_at TIMESTAMP WITH TIME ZONE NOT NULL,
     claimed_at TIMESTAMP WITH TIME ZONE,
     completed_at TIMESTAMP WITH TIME ZONE,
-    sequence INTEGER NOT NULL CHECK (
-        (status = 'CONFIRMED' AND sequence = 1)
-        OR (status = 'IN_PREPARATION' AND sequence = 2)
-        OR (status = 'COMPLETED' AND sequence = 3)),
     version BIGINT NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS kitchen_processed_events (

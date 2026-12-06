@@ -6,27 +6,56 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.jdbc.Sql;
+import com.awesomepizza.service.OrderReceptionService;
+import com.awesomepizza.event.OrderCreatedEvent;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(properties = {
-        "kitchen.kafka.orders-consumer-enabled=false",
-        "spring.flyway.enabled=false",
-        "spring.datasource.url=jdbc:h2:mem:kitchen-skeleton",
-        "spring.datasource.username=sa",
-        "spring.datasource.password=",
-        "spring.datasource.driver-class-name=org.h2.Driver"
-})
+@SpringBootTest
+@ActiveProfiles("test")
+@Sql("/kitchen-test-cleanup.sql")
 @AutoConfigureMockMvc
 class PizzaioloOrderControllerTest {
     @Autowired MockMvc mvc;
+    @Autowired OrderReceptionService reception;
 
     @Test
-    void queueClaimAndCompletionAreStubs() throws Exception {
+    void queueClaimAndCompletionWorkTogether() throws Exception {
+        var id = UUID.randomUUID().toString();
+        reception.receive(UUID.randomUUID(), new OrderCreatedEvent(id, Instant.now(),
+                List.of(new OrderCreatedEvent.PizzaSnapshot("Margherita", 2, List.of("Mozzarella")))));
         mvc.perform(get("/api/v1/pizzaiolo/orders"))
-                .andExpect(status().isNotImplemented()).andExpect(jsonPath("$.code").value("NOT_IMPLEMENTED"));
-        mvc.perform(post("/api/v1/pizzaiolo/orders/claim-next")).andExpect(status().isNotImplemented());
-        mvc.perform(post("/api/v1/pizzaiolo/orders/order-1/complete")).andExpect(status().isNotImplemented());
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].orderId").value(id));
+        mvc.perform(post("/api/v1/pizzaiolo/orders/claim-next"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("IN_PREPARATION"))
+                .andExpect(jsonPath("$.pizzas[0].quantity").value(2))
+                .andExpect(jsonPath("$.pizzas[0].ingredients[0]").value("Mozzarella"));
+        mvc.perform(post("/api/v1/pizzaiolo/orders/claim-next"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ORDER_ALREADY_IN_PREPARATION"));
+        mvc.perform(get("/api/v1/pizzaiolo/orders"))
+                .andExpect(status().isOk()).andExpect(content().json("[]"));
+        mvc.perform(post("/api/v1/pizzaiolo/orders/" + id + "/complete"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"));
+        mvc.perform(post("/api/v1/pizzaiolo/orders/" + id + "/complete"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"));
+    }
+
+    @Test
+    void emptyQueueAndMissingOrUnclaimedOrderHaveExplicitResponses() throws Exception {
+        mvc.perform(post("/api/v1/pizzaiolo/orders/claim-next"))
+                .andExpect(status().isNoContent()).andExpect(content().string(""));
+        mvc.perform(post("/api/v1/pizzaiolo/orders/missing/complete"))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("ORDER_NOT_FOUND"));
+        var id = UUID.randomUUID().toString();
+        reception.receive(UUID.randomUUID(), new OrderCreatedEvent(id, Instant.now(),
+                List.of(new OrderCreatedEvent.PizzaSnapshot("Margherita", 1, List.of()))));
+        mvc.perform(post("/api/v1/pizzaiolo/orders/" + id + "/complete"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ORDER_NOT_IN_PREPARATION"));
     }
 
     @Test

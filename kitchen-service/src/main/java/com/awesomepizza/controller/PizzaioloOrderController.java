@@ -39,7 +39,11 @@ public class PizzaioloOrderController {
 
     @PostMapping("/claim-next")
     public ResponseEntity<?> claimNextOrder() {
-        return toResponse(claimNextOrderCommand.execute(null), HttpStatus.OK);
+        var result = claimNextOrderCommand.execute(null);
+        if (result.isSuccess() && result.data() == null) {
+            return ResponseEntity.noContent().build();
+        }
+        return toResponse(result, HttpStatus.OK);
     }
 
     @PostMapping("/{orderId}/complete")

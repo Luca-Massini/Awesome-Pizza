@@ -11,14 +11,15 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class OrderConfirmedEventTest {
     @Test
-    void createsConfirmationWithSequenceOne() {
+    void createsConfirmation() {
         var id = UUID.randomUUID().toString();
         var now = Instant.now();
         var event = new OrderConfirmedEvent(id, now);
         var json = new ObjectMapper().findAndRegisterModules().valueToTree(event);
         assertEquals(id, json.get("orderId").asText());
         assertEquals("CONFIRMED", json.get("status").asText());
-        assertEquals(1, json.get("sequence").asInt());
+        assertEquals(3, json.size());
+        assertFalse(json.has("sequence"));
         assertEquals(now, event.occurredAt());
         assertEquals("ORDER_CONFIRMED", OrderConfirmedEvent.TYPE);
     }
@@ -29,8 +30,6 @@ class OrderConfirmedEventTest {
         assertThrows(IllegalArgumentException.class, () -> new OrderConfirmedEvent("bad", Instant.now()));
         assertThrows(NullPointerException.class, () -> new OrderConfirmedEvent(id, null));
         assertThrows(IllegalArgumentException.class,
-                () -> new OrderConfirmedEvent(id, OrderStatus.COMPLETED, Instant.now(), 1));
-        assertThrows(IllegalArgumentException.class,
-                () -> new OrderConfirmedEvent(id, OrderStatus.CONFIRMED, Instant.now(), 2));
+                () -> new OrderConfirmedEvent(id, OrderStatus.COMPLETED, Instant.now()));
     }
 }
