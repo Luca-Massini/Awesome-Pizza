@@ -37,10 +37,13 @@ class KitchenEventDecoderTest {
         String valid = payload(id, "CONFIRMED", "\"2026-01-01T12:00:00Z\"", "");
         assertThrows(IllegalArgumentException.class, () -> decoder.decode(id, null, "ORDER_CONFIRMED", valid));
         assertThrows(IllegalArgumentException.class, () -> decoder.decode(id, "bad", "ORDER_CONFIRMED", valid));
+        assertThrows(IllegalArgumentException.class, () -> decoder.decode(id, "1-1-1-1-1", "ORDER_CONFIRMED", valid));
         assertThrows(IllegalArgumentException.class, () -> decoder.decode(id, eventId, null, valid));
         assertThrows(IllegalArgumentException.class, () -> decoder.decode(id, eventId, "ORDER_CLAIMED", valid));
+        assertThrows(IllegalArgumentException.class, () -> decoder.decode(null, eventId, "ORDER_CONFIRMED", valid));
         assertThrows(IllegalArgumentException.class, () -> decoder.decode("other", eventId, "ORDER_CONFIRMED", valid));
         assertThrows(IllegalArgumentException.class, () -> decoder.decode(id, eventId, "ORDER_CONFIRMED", null));
+        assertThrows(IllegalArgumentException.class, () -> decoder.decode(id, eventId, "ORDER_CONFIRMED", "null"));
         assertThrows(IllegalArgumentException.class, () -> decoder.decode(id, eventId, "ORDER_CONFIRMED", "{"));
         assertThrows(IllegalArgumentException.class, () -> decoder.decode(id, eventId, "ORDER_CONFIRMED",
                 payload("bad", "CONFIRMED", "\"2026-01-01T12:00:00Z\"", "")));

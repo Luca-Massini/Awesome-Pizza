@@ -85,6 +85,39 @@ class KitchenEventReceptionServiceTest {
     }
 
     @Test
+    void skippedCompletionCanBeProcessedAfterMissingTransition() {
+        String id = createOrder();
+        Instant time = Instant.parse("2026-01-01T12:00:00Z");
+        service.receive(UUID.randomUUID(), event(id, OrderStatus.CONFIRMED, time));
+        UUID completedId = UUID.randomUUID();
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.receive(completedId, event(id, OrderStatus.COMPLETED, time.plusSeconds(2))));
+        assertEquals("CONFIRMED", status(id));
+        assertNull(timestamp(id, "completed_at"));
+        assertEquals(1, countProcessed());
+
+        service.receive(UUID.randomUUID(), event(id, OrderStatus.IN_PREPARATION, time.plusSeconds(1)));
+        service.receive(completedId, event(id, OrderStatus.COMPLETED, time.plusSeconds(2)));
+        assertEquals("COMPLETED", status(id));
+        assertEquals(time.plusSeconds(2), timestamp(id, "completed_at"));
+        assertEquals(3, countProcessed());
+    }
+
+    @Test
+    void sameStatusWithNewEventIdDoesNotOverwriteTransitionTime() {
+        String id = createOrder();
+        Instant time = Instant.parse("2026-01-01T12:00:00Z");
+        service.receive(UUID.randomUUID(), event(id, OrderStatus.CONFIRMED, time));
+        service.receive(UUID.randomUUID(), event(id, OrderStatus.CONFIRMED, time.plusSeconds(10)));
+
+        assertEquals("CONFIRMED", status(id));
+        assertEquals(time, timestamp(id, "confirmed_at"));
+        assertEquals(2, countProcessed());
+        assertEquals(1L, jdbc.queryForObject("select version from active_orders where id=?", Long.class, id));
+    }
+
+    @Test
     void rollsBackStatusAndMarkerWhenCommitFails() {
         String id = createOrder();
         doAnswer(invocation -> {

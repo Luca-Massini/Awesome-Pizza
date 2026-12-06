@@ -37,4 +37,26 @@ class ActiveOrderTest {
         assertEquals(2, stored.getItems().getFirst().getQuantity());
         assertEquals(stored, stored.getItems().getFirst().getOrder());
     }
+
+    @Test
+    void rejectsInvalidTransitionsWithoutChangingStateOrTimestamps() {
+        var order = new ActiveOrder(UUID.randomUUID().toString(), Instant.EPOCH);
+        var time = Instant.parse("2026-01-01T12:00:00Z");
+
+        assertThrows(IllegalArgumentException.class, () -> order.applyKitchenStatus(OrderStatus.IN_PREPARATION, time));
+        assertThrows(IllegalArgumentException.class, () -> order.applyKitchenStatus(OrderStatus.COMPLETED, time));
+        assertThrows(NullPointerException.class, () -> order.applyKitchenStatus(OrderStatus.CONFIRMED, null));
+        assertEquals(OrderStatus.PENDING_CONFIRMATION, order.getStatus());
+        assertNull(order.getConfirmedAt());
+        assertNull(order.getClaimedAt());
+        assertNull(order.getCompletedAt());
+
+        order.applyKitchenStatus(OrderStatus.CONFIRMED, time);
+        assertThrows(IllegalArgumentException.class, () -> order.applyKitchenStatus(OrderStatus.COMPLETED, time));
+        assertThrows(IllegalArgumentException.class, () -> order.applyKitchenStatus(OrderStatus.CONFIRMED, time));
+        assertEquals(OrderStatus.CONFIRMED, order.getStatus());
+        assertEquals(time, order.getConfirmedAt());
+        assertNull(order.getClaimedAt());
+        assertNull(order.getCompletedAt());
+    }
 }

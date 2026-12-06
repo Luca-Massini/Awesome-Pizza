@@ -55,6 +55,22 @@ class KitchenQueueWorkflowTest {
     }
 
     @Test
+    void earlierConfirmationTakesPriorityOverOrderId() {
+        String earlierId = "00000000-0000-0000-0000-000000000002";
+        String laterId = "00000000-0000-0000-0000-000000000001";
+        receive(laterId);
+        receive(earlierId);
+        jdbc.update("update kitchen_orders set confirmed_at = ? where id = ?",
+                java.sql.Timestamp.from(Instant.parse("2026-01-01T00:00:00Z")), earlierId);
+        jdbc.update("update kitchen_orders set confirmed_at = ? where id = ?",
+                java.sql.Timestamp.from(Instant.parse("2026-01-02T00:00:00Z")), laterId);
+
+        assertEquals(List.of(earlierId, laterId),
+                queueService.getOrders().stream().map(o -> o.orderId()).toList());
+        assertEquals(earlierId, claimService.claimNext().orderId());
+    }
+
+    @Test
     void transitionsAndOutboxCommitTogetherAndRepeatedCompletionDoesNotPublishAgain() throws Exception {
         var id = receive(UUID.randomUUID().toString());
         assertEquals(OrderStatus.IN_PREPARATION, claimService.claimNext().status());
@@ -81,6 +97,7 @@ class KitchenQueueWorkflowTest {
 
     @Test
     void emptyQueueAndInvalidTransitionsAreHandled() {
+        assertTrue(queueService.getOrders().isEmpty());
         assertNull(claimService.claimNext());
         assertEquals(KitchenOrderException.Reason.ORDER_NOT_FOUND,
                 assertThrows(KitchenOrderException.class, () -> completeService.complete("missing")).reason());

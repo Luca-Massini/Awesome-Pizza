@@ -2,6 +2,8 @@ package com.awesomepizza.controller;
 
 import com.awesomepizza.command.architecture.CommandError;
 import com.awesomepizza.service.InvalidOrderException;
+import com.awesomepizza.service.OrderNotFoundException;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -12,5 +14,11 @@ public class OrderErrorHandler {
     public ResponseEntity<CommandError> handleInvalidOrder(InvalidOrderException exception) {
         return ResponseEntity.badRequest()
                 .body(new CommandError(exception.reason().name(), exception.getMessage()));
+    }
+
+    @ExceptionHandler(OrderNotFoundException.class)
+    public ResponseEntity<CommandError> handleOrderNotFound(OrderNotFoundException exception) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(new CommandError("ORDER_NOT_FOUND", exception.getMessage()));
     }
 }

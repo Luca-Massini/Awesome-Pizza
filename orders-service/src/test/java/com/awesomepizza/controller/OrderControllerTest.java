@@ -1,7 +1,10 @@
 package com.awesomepizza.controller;
 
 import com.awesomepizza.entity.Pizzas;
+import com.awesomepizza.dto.OrderStatus;
+import com.awesomepizza.event.KitchenOrderEvent;
 import com.awesomepizza.repository.OrderCreationRepository;
+import com.awesomepizza.service.KitchenEventReceptionService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
 import jakarta.servlet.ServletException;
@@ -18,6 +21,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import java.time.Instant;
 import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -34,6 +38,7 @@ class OrderControllerTest {
     @Autowired EntityManager entityManager;
     @Autowired JdbcTemplate jdbc;
     @Autowired ObjectMapper objectMapper;
+    @Autowired KitchenEventReceptionService receptionService;
     @MockitoSpyBean OrderCreationRepository repository;
 
     @BeforeEach
@@ -112,8 +117,43 @@ class OrderControllerTest {
     }
 
     @Test
-    void statusAndStreamAreStubs() throws Exception {
-        mvc.perform(get("/api/v1/orders/order-1")).andExpect(status().isNotImplemented());
+    void statusReturnsCurrentPersistedState() throws Exception {
+        String orderId = UUID.randomUUID().toString();
+        jdbc.update("insert into active_orders (id, status, created_at, version) values (?, ?, current_timestamp, 0)",
+                orderId, "PENDING_CONFIRMATION");
+        for (String orderStatus : new String[] {"PENDING_CONFIRMATION", "CONFIRMED", "IN_PREPARATION", "COMPLETED"}) {
+            jdbc.update("update active_orders set status = ? where id = ?", orderStatus, orderId);
+            mvc.perform(get("/api/v1/orders/{orderId}", orderId))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.orderId").value(orderId))
+                    .andExpect(jsonPath("$.status").value(orderStatus));
+        }
+    }
+
+    @Test
+    void statusReturnsNotFoundForUnknownOrder() throws Exception {
+        String orderId = UUID.randomUUID().toString();
+        mvc.perform(get("/api/v1/orders/{orderId}", orderId))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ORDER_NOT_FOUND"))
+                .andExpect(jsonPath("$.message").value("Order not found: " + orderId));
+    }
+
+    @Test
+    void statusReflectsReceivedKitchenEvent() throws Exception {
+        String orderId = UUID.randomUUID().toString();
+        jdbc.update("insert into active_orders (id, status, created_at, version) values (?, ?, current_timestamp, 0)",
+                orderId, "PENDING_CONFIRMATION");
+        receptionService.receive(UUID.randomUUID(), new KitchenOrderEvent(orderId, OrderStatus.CONFIRMED, Instant.now()));
+
+        mvc.perform(get("/api/v1/orders/{orderId}", orderId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.orderId").value(orderId))
+                .andExpect(jsonPath("$.status").value("CONFIRMED"));
+    }
+
+    @Test
+    void streamRemainsStub() throws Exception {
         mvc.perform(get("/api/v1/orders/order-1/stream").accept(MediaType.TEXT_EVENT_STREAM))
                 .andExpect(status().isNotImplemented())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
