@@ -51,12 +51,20 @@ class ActiveOrderTest {
         assertNull(order.getClaimedAt());
         assertNull(order.getCompletedAt());
 
+        assertThrows(IllegalArgumentException.class,
+                () -> order.applyKitchenStatus(OrderStatus.PENDING_CONFIRMATION, time));
         order.applyKitchenStatus(OrderStatus.CONFIRMED, time);
         assertThrows(IllegalArgumentException.class, () -> order.applyKitchenStatus(OrderStatus.COMPLETED, time));
         assertThrows(IllegalArgumentException.class, () -> order.applyKitchenStatus(OrderStatus.CONFIRMED, time));
         assertEquals(OrderStatus.CONFIRMED, order.getStatus());
         assertEquals(time, order.getConfirmedAt());
         assertNull(order.getClaimedAt());
+        assertNull(order.getCompletedAt());
+        assertThrows(NullPointerException.class, () -> order.applyKitchenStatus(OrderStatus.IN_PREPARATION, null));
+        assertEquals(OrderStatus.CONFIRMED, order.getStatus());
+        order.applyKitchenStatus(OrderStatus.IN_PREPARATION, time);
+        assertThrows(NullPointerException.class, () -> order.applyKitchenStatus(OrderStatus.COMPLETED, null));
+        assertEquals(OrderStatus.IN_PREPARATION, order.getStatus());
         assertNull(order.getCompletedAt());
     }
 }

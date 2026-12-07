@@ -35,4 +35,32 @@ class CompleteOrderServiceTest {
         assertEquals(order.getId(), event.getValue().getPayload().get("orderId").asText());
         verifyNoMoreInteractions(outbox);
     }
+
+    @Test
+    void rejectsMissingOrderWithoutPublishing() {
+        var repository = mock(KitchenQueueRepository.class);
+        var outbox = mock(OutboxRepository.class);
+        var service = new CompleteOrderService(repository, outbox, new ObjectMapper());
+
+        var error = assertThrows(KitchenOrderException.class, () -> service.complete("missing"));
+        assertEquals(KitchenOrderException.Reason.ORDER_NOT_FOUND, error.reason());
+        verify(repository).lockQueue();
+        verifyNoInteractions(outbox);
+    }
+
+    @Test
+    void rejectsUnclaimedOrderWithoutChangingItOrPublishing() {
+        var repository = mock(KitchenQueueRepository.class);
+        var outbox = mock(OutboxRepository.class);
+        var now = Instant.now();
+        var order = new KitchenOrder("order", new ObjectMapper().createArrayNode(), now, now);
+        when(repository.findOrder("order")).thenReturn(order);
+        var service = new CompleteOrderService(repository, outbox, new ObjectMapper());
+
+        var error = assertThrows(KitchenOrderException.class, () -> service.complete("order"));
+        assertEquals(KitchenOrderException.Reason.ORDER_NOT_IN_PREPARATION, error.reason());
+        assertEquals(OrderStatus.CONFIRMED, order.getStatus());
+        assertNull(order.getCompletedAt());
+        verifyNoInteractions(outbox);
+    }
 }

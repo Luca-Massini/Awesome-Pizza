@@ -82,6 +82,7 @@ class CreateOrderCommandTest {
     @Test
     void rejectsMissingAndInvalidKeys() {
         var request = new CreateOrderRequest(List.of(new OrderItemRequest("Margherita", 1)));
+        assertEquals("INVALID_IDEMPOTENCY_KEY", command.execute(null).error().code());
         for (String key : Arrays.asList(null, "", " ", "not-a-uuid", "1-1-1-1-1")) {
             assertEquals("INVALID_IDEMPOTENCY_KEY", command.execute(new CreateOrderOperation(key, request)).error().code());
         }

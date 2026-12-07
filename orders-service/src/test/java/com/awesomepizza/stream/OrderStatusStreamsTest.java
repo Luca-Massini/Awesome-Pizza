@@ -134,6 +134,23 @@ class OrderStatusStreamsTest {
             otherCompletion.getValue().run();
             assertTrue(streams.subscribedOrderIds().isEmpty());
         }
+
+    }
+
+    @Test
+    void duplicateDisconnectCallbacksLeaveOtherOrdersUntouched() {
+        try (var emitters = mockConstruction(SseEmitter.class)) {
+            var closed = streams.subscribe("order-1", () -> status("order-1", OrderStatus.CONFIRMED));
+            streams.subscribe("order-2", () -> status("order-2", OrderStatus.CONFIRMED));
+            var completion = ArgumentCaptor.forClass(Runnable.class);
+            verify(closed).onCompletion(completion.capture());
+
+            completion.getValue().run();
+            completion.getValue().run();
+
+            assertFalse(streams.hasSubscribers("order-1"));
+            assertEquals(Set.of("order-2"), streams.subscribedOrderIds());
+        }
     }
 
     @Test

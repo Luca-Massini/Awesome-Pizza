@@ -28,6 +28,7 @@ class OrderConfirmedEventTest {
     void rejectsInvalidConfirmationState() {
         var id = UUID.randomUUID().toString();
         assertThrows(IllegalArgumentException.class, () -> new OrderConfirmedEvent("bad", Instant.now()));
+        assertThrows(IllegalArgumentException.class, () -> new OrderConfirmedEvent("1-1-1-1-1", Instant.now()));
         assertThrows(NullPointerException.class, () -> new OrderConfirmedEvent(id, null));
         assertThrows(IllegalArgumentException.class,
                 () -> new OrderConfirmedEvent(id, OrderStatus.COMPLETED, Instant.now()));

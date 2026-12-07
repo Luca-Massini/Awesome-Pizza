@@ -47,6 +47,8 @@ class OrderStatusChangedEventTest {
                 () -> new OrderStatusChangedEvent(id, OrderStatus.CONFIRMED, now));
         assertThrows(IllegalArgumentException.class,
                 () -> new OrderStatusChangedEvent("bad", OrderStatus.COMPLETED, now));
+        assertThrows(IllegalArgumentException.class,
+                () -> new OrderStatusChangedEvent("1-1-1-1-1", OrderStatus.COMPLETED, now));
         assertThrows(NullPointerException.class,
                 () -> new OrderStatusChangedEvent(id, OrderStatus.COMPLETED, null));
     }
