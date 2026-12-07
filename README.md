@@ -13,45 +13,38 @@ al successivo.
 
 ## Prerequisiti
 
-- **Java 21** e **Maven 3.9+** disponibili nel PATH.
-- **Docker con Docker Compose**, con supporto al comando `docker compose wait`.
-  Su Windows/macOS, Docker Desktop deve essere avviato.
-- **PowerShell** per lo script Windows oppure **Bash** su Linux, macOS o Git Bash.
+- Java 21 e Maven 3.9+ disponibili nel PATH.
+- Docker con Docker Compose e supporto al comando `docker compose wait`.
+  Su Windows e macOS, avviare Docker Desktop.
+- PowerShell su Windows oppure Bash su Linux, macOS o Git Bash.
 
 ## Avvio del progetto
 
-Eseguire dalla root del repository.
+Dalla root del repository:
 
-**Windows — PowerShell:**
+**Windows — PowerShell**
 
 ```powershell
 .\scripts\start-local.ps1
 ```
 
-**Bash — Linux, macOS o Git Bash su Windows:**
+**Linux, macOS o Git Bash**
 
 ```bash
 bash ./scripts/start-local.sh
 ```
 
-Gli script eseguono build e test, costruiscono le immagini e avviano i due
-microservizi, PostgreSQL, Kafka e Debezium, attendendo la registrazione dei
-connettori. Le migrazioni dei database vengono applicate automaticamente.
+Gli script eseguono build e test, costruiscono le immagini e avviano i
+microservizi, PostgreSQL, Kafka e Debezium. Le migrazioni dei database e la
+registrazione dei connettori vengono eseguite automaticamente.
 
-| Microservizio | URL locale predefinito |
+| Servizio | URL predefinito |
 |---|---|
 | Orders | `http://localhost:8080` |
 | Kitchen | `http://localhost:8081` |
 
 Le porte possono essere modificate tramite `ORDERS_PORT` e `KITCHEN_PORT` in `.env`.
-
-Per vedere i log:
-
-```sh
-docker compose logs -f orders-service kitchen-service
-```
-
-Per fermare il progetto **senza cancellare i dati**:
+Per fermare i servizi senza cancellare i dati:
 
 ```sh
 docker compose down
@@ -59,40 +52,31 @@ docker compose down
 
 ## API
 
-I body di richiesta e risposta sono JSON, salvo gli stream SSE
-(`text/event-stream`). `orderId` identifica l'ordine ed è restituito dalla POST
-di creazione.
+I body sono JSON, ad eccezione dello stream SSE. `orderId` è il codice
+restituito alla creazione dell'ordine. Gli stati possibili sono
+`PENDING_CONFIRMATION`, `CONFIRMED`, `IN_PREPARATION` e `COMPLETED`.
 
-**Stato attuale:** solo `POST /api/v1/orders` è implementato. Gli altri endpoint
-sono stub e restituiscono `501 Not Implemented` con:
+### Orders — `http://localhost:8080`
 
-```json
-{
-  "code": "NOT_IMPLEMENTED",
-  "message": "Not implemented yet"
-}
+#### `POST /api/v1/orders`
+
+Crea un ordine e restituisce il codice e lo stato iniziale. La risposta
+`202 Accepted` indica che l'ordine è stato accettato, non ancora completato.
+
+Header richiesti:
+
+```text
+Content-Type: application/json
+Idempotency-Key: 750448b5-eefe-4d12-87ed-e4d812ec184b
 ```
 
-Per gli endpoint stub, gli output descritti sotto rappresentano i contratti
-previsti, non risposte già disponibili.
+La chiave deve essere un UUID in formato canonico. Per tre ore, ripetere una
+richiesta con la stessa chiave e lo stesso body restituisce la risposta
+originale; usare la stessa chiave con un body diverso restituisce
+`409 Conflict` con codice `IDEMPOTENCY_KEY_CONFLICT`. Dopo la scadenza,
+la chiave può essere riutilizzata per un nuovo ordine.
 
-### Orders — ordini cliente
-
-Base URL locale: `http://localhost:8080`.
-
-| Metodo | Endpoint | Descrizione | Input | Output di successo |
-|---|---|---|---|---|
-| POST | `/api/v1/orders` | Crea un ordine | Body con lista `items`, ciascuno con `pizza` e `quantity` | `202 Accepted`: `orderId` e `status` |
-| GET | `/api/v1/orders/{orderId}` | Consulta lo stato dell'ordine | `orderId` nel percorso, nessun body | `200 OK`: `orderId` e `status` |
-| GET | `/api/v1/orders/{orderId}/stream` | Segue gli aggiornamenti dello stato | `orderId` nel percorso, nessun body | `200 OK`: connessione SSE; formato degli eventi non ancora definito |
-
-#### Creazione ordine
-
-La lista `items` deve contenere almeno una voce. Ogni voce richiede un nome
-`pizza` non vuoto e una `quantity` intera maggiore di zero. Pizze inesistenti
-o fuori menu comportano il rifiuto dell'intero ordine con `400 Bad Request`.
-
-Esempio di input:
+**Body di input**
 
 ```json
 {
@@ -103,7 +87,11 @@ Esempio di input:
 }
 ```
 
-Esempio di output (`202 Accepted`):
+La lista deve contenere almeno una pizza; ogni nome deve essere presente e
+disponibile nel menu e ogni quantità deve essere un intero positivo. Una
+richiesta non valida restituisce `400 Bad Request`.
+
+**Output — `202 Accepted`**
 
 ```json
 {
@@ -112,22 +100,48 @@ Esempio di output (`202 Accepted`):
 }
 ```
 
-L'accettazione non indica che le pizze siano pronte. Gli stati definiti sono
-`PENDING_CONFIRMATION`, `CONFIRMED`, `IN_PREPARATION` e `COMPLETED`.
-La consultazione e gli aggiornamenti dello stato via API non sono ancora implementati.
+#### `GET /api/v1/orders/{orderId}`
 
-### Kitchen — ordini pizzaiolo
+Consulta lo stato attuale dell'ordine. Non richiede un body.
 
-Base URL locale: `http://localhost:8081`.
+**Output — `200 OK`**
 
-| Metodo | Endpoint | Descrizione | Input | Output di successo previsto |
-|---|---|---|---|---|
-| GET | `/api/v1/pizzaiolo/orders` | Consulta la coda degli ordini | Nessun body | `200 OK`: lista di oggetti con `orderId` e `status` |
-| GET | `/api/v1/pizzaiolo/orders/stream` | Segue gli aggiornamenti della coda | Nessun body | `200 OK`: connessione SSE; formato degli eventi non ancora definito |
-| POST | `/api/v1/pizzaiolo/orders/claim-next` | Prende in carico il prossimo ordine disponibile | Nessun body | `200 OK`: `orderId`, `status` e lista `pizzas` |
-| POST | `/api/v1/pizzaiolo/orders/{orderId}/complete` | Segna l'ordine come completato | `orderId` nel percorso, nessun body | `200 OK`: `orderId` e `status` |
+```json
+{
+  "orderId": "64b7af4f-3b3c-4ce1-8088-a447df61c795",
+  "status": "CONFIRMED"
+}
+```
 
-Esempio di output previsto per la coda:
+Se l'ordine non esiste, restituisce `404 Not Found` con codice `ORDER_NOT_FOUND`.
+
+#### `GET /api/v1/orders/{orderId}/stream`
+
+Apre uno stream SSE (`text/event-stream`). Non richiede un body. Invia subito
+lo stato attuale dell'ordine e successivamente gli aggiornamenti; l'evento si
+chiama `order-status`. Lo stream rappresenta lo stato corrente e non garantisce
+la consegna di ogni eventuale stato intermedio.
+
+**Output — `200 OK`, esempio di eventi SSE**
+
+```text
+event:order-status
+data:{"orderId":"64b7af4f-3b3c-4ce1-8088-a447df61c795","status":"CONFIRMED"}
+
+event:order-status
+data:{"orderId":"64b7af4f-3b3c-4ce1-8088-a447df61c795","status":"IN_PREPARATION"}
+```
+
+Se l'ordine non esiste, restituisce `404 Not Found` con codice `ORDER_NOT_FOUND`.
+
+### Kitchen — `http://localhost:8081`
+
+#### `GET /api/v1/pizzaiolo/orders`
+
+Restituisce la coda degli ordini confermati in attesa di essere presi in
+carico. Non richiede un body; se la coda è vuota, restituisce `[]`.
+
+**Output — `200 OK`**
 
 ```json
 [
@@ -138,7 +152,14 @@ Esempio di output previsto per la coda:
 ]
 ```
 
-Esempio di output previsto per la presa in carico:
+#### `POST /api/v1/pizzaiolo/orders/claim-next`
+
+Prende in carico il prossimo ordine in coda. Non richiede un body.
+Se la coda è vuota restituisce `204 No Content`; se un ordine è già in
+preparazione restituisce `409 Conflict` con codice
+`ORDER_ALREADY_IN_PREPARATION`.
+
+**Output — `200 OK`**
 
 ```json
 {
@@ -148,13 +169,52 @@ Esempio di output previsto per la presa in carico:
     {
       "name": "Margherita",
       "quantity": 2,
-      "ingredients": ["pomodoro", "mozzarella", "basilico"]
+      "ingredients": [
+        "Pomodoro San Marzano",
+        "Fior di latte",
+        "Basilico fresco",
+        "Olio extravergine d'oliva"
+      ]
+    },
+    {
+      "name": "Marinara",
+      "quantity": 1,
+      "ingredients": [
+        "Pomodoro San Marzano",
+        "Aglio",
+        "Origano",
+        "Olio extravergine d'oliva"
+      ]
     }
   ]
 }
 ```
 
-Ogni pizza contiene nome, quantità e ingredienti necessari alla preparazione.
-Il completamento prevede una risposta con lo stesso `orderId` e stato `COMPLETED`.
-Il comportamento in caso di coda vuota o ordine non completabile sarà definito
-con l'implementazione di questi endpoint.
+#### `POST /api/v1/pizzaiolo/orders/{orderId}/complete`
+
+Completa un ordine in preparazione. Non richiede un body. Un ordine già
+completato restituisce nuovamente la risposta di successo. Se non esiste,
+restituisce `404 Not Found`; se non è in preparazione, `409 Conflict`.
+
+**Output — `200 OK`**
+
+```json
+{
+  "orderId": "64b7af4f-3b3c-4ce1-8088-a447df61c795",
+  "status": "COMPLETED"
+}
+```
+
+#### `GET /api/v1/pizzaiolo/orders/stream`
+
+Endpoint previsto per seguire la coda tramite SSE, **non ancora implementato**.
+Non richiede un body e attualmente restituisce:
+
+**Output — `501 Not Implemented`**
+
+```json
+{
+  "code": "NOT_IMPLEMENTED",
+  "message": "Not implemented yet"
+}
+```

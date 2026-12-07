@@ -3,11 +3,13 @@ package com.awesomepizza.service;
 import com.awesomepizza.dto.OrderStatus;
 import com.awesomepizza.consumer.KitchenOrderConsumer;
 import com.awesomepizza.entity.ProcessedKitchenEvent;
+import com.awesomepizza.entity.OutboxEvent;
 import com.awesomepizza.event.KitchenOrderEvent;
 import com.awesomepizza.repository.KitchenEventRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.InvalidDataAccessApiUsageException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -61,6 +63,7 @@ class KitchenEventReceptionServiceTest {
         service.receive(UUID.randomUUID(), event(id, OrderStatus.IN_PREPARATION, now.plusSeconds(1)));
         assertEquals("COMPLETED", status(id));
         assertEquals(4, countProcessed());
+        assertEquals(3, countStatusNotifications());
         assertEquals(now, timestamp(id, "confirmed_at"));
         assertEquals(now.plusSeconds(1), timestamp(id, "claimed_at"));
         assertEquals(now.plusSeconds(2), timestamp(id, "completed_at"));
@@ -74,6 +77,7 @@ class KitchenEventReceptionServiceTest {
                 () -> service.receive(firstId, event(id, OrderStatus.COMPLETED, Instant.now())));
         assertEquals("PENDING_CONFIRMATION", status(id));
         assertEquals(0, countProcessed());
+        assertEquals(0, countStatusNotifications());
         assertThrows(IllegalArgumentException.class, () -> service.receive(UUID.randomUUID(),
                 event(UUID.randomUUID().toString(), OrderStatus.CONFIRMED, Instant.now())));
         service.receive(firstId, event(id, OrderStatus.CONFIRMED, Instant.now()));
@@ -114,6 +118,7 @@ class KitchenEventReceptionServiceTest {
         assertEquals("CONFIRMED", status(id));
         assertEquals(time, timestamp(id, "confirmed_at"));
         assertEquals(2, countProcessed());
+        assertEquals(1, countStatusNotifications());
         assertEquals(1L, jdbc.queryForObject("select version from active_orders where id=?", Long.class, id));
     }
 
@@ -134,6 +139,19 @@ class KitchenEventReceptionServiceTest {
         assertEquals("PENDING_CONFIRMATION", status(id));
         assertNull(timestamp(id, "confirmed_at"));
         assertEquals(0, countProcessed());
+        assertEquals(0, countStatusNotifications());
+    }
+
+    @Test
+    void rollsBackStatusAndMarkerWhenOutboxSaveFails() {
+        String id = createOrder();
+        doThrow(new IllegalStateException("outbox unavailable")).when(repository).saveOutboxEvent(any(OutboxEvent.class));
+
+        assertThrows(InvalidDataAccessApiUsageException.class,
+                () -> service.receive(UUID.randomUUID(), event(id, OrderStatus.CONFIRMED, Instant.now())));
+        assertEquals("PENDING_CONFIRMATION", status(id));
+        assertEquals(0, countProcessed());
+        assertEquals(0, countStatusNotifications());
     }
 
     @Test
@@ -151,6 +169,7 @@ class KitchenEventReceptionServiceTest {
         }
         assertEquals("CONFIRMED", status(id));
         assertEquals(1, countProcessed());
+        assertEquals(1, countStatusNotifications());
         assertEquals(1L, jdbc.queryForObject("select version from active_orders where id=?", Long.class, id));
     }
 
@@ -171,6 +190,10 @@ class KitchenEventReceptionServiceTest {
 
     private int countProcessed() {
         return jdbc.queryForObject("select count(*) from processed_kitchen_events", Integer.class);
+    }
+
+    private int countStatusNotifications() {
+        return jdbc.queryForObject("select count(*) from outbox where event_type='ORDER_STATUS_UPDATED'", Integer.class);
     }
 
     private Instant timestamp(String id, String column) {

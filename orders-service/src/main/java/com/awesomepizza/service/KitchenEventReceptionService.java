@@ -1,10 +1,13 @@
 package com.awesomepizza.service;
 
 import com.awesomepizza.dto.OrderStatus;
+import com.awesomepizza.dto.OrderStatusResponse;
 import com.awesomepizza.entity.ActiveOrder;
+import com.awesomepizza.entity.OutboxEvent;
 import com.awesomepizza.entity.ProcessedKitchenEvent;
 import com.awesomepizza.event.KitchenOrderEvent;
 import com.awesomepizza.repository.KitchenEventRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -18,6 +21,7 @@ import java.util.UUID;
 @Slf4j
 public class KitchenEventReceptionService {
     private final KitchenEventRepository repository;
+    private final ObjectMapper objectMapper;
 
     @Transactional
     public void receive(UUID eventId, KitchenOrderEvent event) {
@@ -26,8 +30,13 @@ public class KitchenEventReceptionService {
             log.info("Ignoring already processed kitchen event {} for order {}", eventId, event.orderId());
             return;
         }
-        applyStatus(order, event);
+        boolean changed = applyStatus(order, event);
         repository.saveProcessedEvent(new ProcessedKitchenEvent(eventId, order, Instant.now()));
+        if (changed) {
+            var status = new OrderStatusResponse(order.getId(), order.getStatus());
+            repository.saveOutboxEvent(new OutboxEvent(UUID.randomUUID(), order, "ORDER_STATUS_UPDATED",
+                    objectMapper.valueToTree(status), Instant.now()));
+        }
     }
 
     private ActiveOrder lockOrder(String orderId) {
@@ -49,7 +58,7 @@ public class KitchenEventReceptionService {
         return true;
     }
 
-    private void applyStatus(ActiveOrder order, KitchenOrderEvent event) {
+    private boolean applyStatus(ActiveOrder order, KitchenOrderEvent event) {
         int current = stage(order.getStatus());
         int incoming = stage(event.status());
         if (incoming > current + 1) {
@@ -57,8 +66,10 @@ public class KitchenEventReceptionService {
         }
         if (incoming > current) {
             order.applyKitchenStatus(event.status(), event.occurredAt());
+            return true;
         } else {
             log.info("Ignoring stale kitchen status {} for order {}", event.status(), event.orderId());
+            return false;
         }
     }
 

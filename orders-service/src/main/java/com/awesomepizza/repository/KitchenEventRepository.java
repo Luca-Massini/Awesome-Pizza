@@ -1,6 +1,7 @@
 package com.awesomepizza.repository;
 
 import com.awesomepizza.entity.ActiveOrder;
+import com.awesomepizza.entity.OutboxEvent;
 import com.awesomepizza.entity.ProcessedKitchenEvent;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -25,5 +26,9 @@ public class KitchenEventRepository {
     public void saveProcessedEvent(ProcessedKitchenEvent event) {
         entityManager.persist(event);
         entityManager.flush();
+    }
+
+    public void saveOutboxEvent(OutboxEvent event) {
+        entityManager.persist(event);
     }
 }

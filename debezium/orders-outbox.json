@@ -19,10 +19,10 @@
   "value.converter": "org.apache.kafka.connect.json.JsonConverter",
   "value.converter.schemas.enable": "false",
   "header.converter": "org.apache.kafka.connect.storage.SimpleHeaderConverter",
-  "transforms": "outbox",
+  "transforms": "outbox,statusRoute,ordersRoute",
   "transforms.outbox.type": "io.debezium.transforms.outbox.EventRouter",
   "transforms.outbox.route.by.field": "event_type",
-  "transforms.outbox.route.topic.replacement": "awesome-pizza.orders",
+  "transforms.outbox.route.topic.replacement": "awesome-pizza.orders.${routedByValue}",
   "transforms.outbox.table.field.event.key": "order_id",
   "transforms.outbox.table.field.event.payload": "payload",
   "transforms.outbox.table.expand.json.payload": "true",
@@ -31,5 +31,11 @@
   "predicates": "isOutbox",
   "predicates.isOutbox.type": "org.apache.kafka.connect.transforms.predicates.TopicNameMatches",
   "predicates.isOutbox.pattern": "orders-cdc\\.public\\.outbox",
-  "transforms.outbox.predicate": "isOutbox"
+  "transforms.outbox.predicate": "isOutbox",
+  "transforms.statusRoute.type": "org.apache.kafka.connect.transforms.RegexRouter",
+  "transforms.statusRoute.regex": "awesome-pizza\\.orders\\.ORDER_STATUS_UPDATED",
+  "transforms.statusRoute.replacement": "awesome-pizza.order-status",
+  "transforms.ordersRoute.type": "org.apache.kafka.connect.transforms.RegexRouter",
+  "transforms.ordersRoute.regex": "awesome-pizza\\.orders\\..*",
+  "transforms.ordersRoute.replacement": "awesome-pizza.orders"
 }

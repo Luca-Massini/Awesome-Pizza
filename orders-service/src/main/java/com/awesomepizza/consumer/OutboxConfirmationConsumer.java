@@ -12,7 +12,8 @@ import org.springframework.stereotype.Component;
 public class OutboxConfirmationConsumer {
     private final OutboxConfirmationService service;
 
-    @KafkaListener(id = "orders-outbox-confirmations", topics = "${orders.kafka.outbox-topic}",
+    @KafkaListener(id = "orders-outbox-confirmations",
+            topics = {"${orders.kafka.outbox-topic}", "${orders.kafka.status-topic}"},
             groupId = "${orders.kafka.outbox-confirmation-group}",
             containerFactory = "outboxConfirmationListenerFactory",
             autoStartup = "${orders.kafka.outbox-confirmation-enabled:true}")

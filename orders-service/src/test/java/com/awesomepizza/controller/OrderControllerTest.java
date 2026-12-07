@@ -187,11 +187,11 @@ class OrderControllerTest {
     }
 
     @Test
-    void streamRemainsStub() throws Exception {
+    void streamReturnsNotFoundForMissingOrder() throws Exception {
         mvc.perform(get("/api/v1/orders/order-1/stream").accept(MediaType.TEXT_EVENT_STREAM))
-                .andExpect(status().isNotImplemented())
+                .andExpect(status().isNotFound())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.code").value("NOT_IMPLEMENTED"));
+                .andExpect(jsonPath("$.code").value("ORDER_NOT_FOUND"));
     }
 
     @Test
