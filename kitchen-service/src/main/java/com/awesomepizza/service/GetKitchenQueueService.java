@@ -1,6 +1,6 @@
 package com.awesomepizza.service;
 
-import com.awesomepizza.dto.PizzaioloOrderResponse;
+import com.awesomepizza.dto.KitchenQueueOrderResponse;
 import com.awesomepizza.repository.KitchenQueueRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -12,10 +12,13 @@ import java.util.List;
 @RequiredArgsConstructor
 public class GetKitchenQueueService {
     private final KitchenQueueRepository repository;
+    private final KitchenOrderPizzaMapper pizzaMapper;
 
     @Transactional(readOnly = true)
-    public List<PizzaioloOrderResponse> getOrders() {
+    public List<KitchenQueueOrderResponse> getOrders() {
         return repository.findWaitingOrders().stream()
-                .map(order -> new PizzaioloOrderResponse(order.getId(), order.getStatus())).toList();
+                .map(order -> new KitchenQueueOrderResponse(
+                        order.getId(), order.getStatus(), pizzaMapper.toPizzaResponses(order)))
+                .toList();
     }
 }

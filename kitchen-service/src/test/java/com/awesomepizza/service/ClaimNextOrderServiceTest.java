@@ -24,7 +24,7 @@ class ClaimNextOrderServiceTest {
         var now = Instant.now();
         var order = new KitchenOrder(UUID.randomUUID().toString(), mapper.createArrayNode(), now, now);
         when(repository.findNextOrder()).thenReturn(order);
-        var result = new ClaimNextOrderService(repository, outbox, mapper).claimNext();
+        var result = new ClaimNextOrderService(repository, outbox, mapper, new KitchenOrderPizzaMapper(mapper)).claimNext();
         assertEquals(OrderStatus.IN_PREPARATION, result.status());
         var calls = inOrder(repository, outbox);
         calls.verify(repository).lockQueue();

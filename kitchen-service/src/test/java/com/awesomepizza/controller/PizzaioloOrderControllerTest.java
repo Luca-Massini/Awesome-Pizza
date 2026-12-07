@@ -5,7 +5,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.jdbc.Sql;
 import com.awesomepizza.service.OrderReceptionService;
@@ -23,6 +25,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class PizzaioloOrderControllerTest {
     @Autowired MockMvc mvc;
     @Autowired OrderReceptionService reception;
+    @Autowired JdbcTemplate jdbc;
 
     @Test
     void queueClaimAndCompletionWorkTogether() throws Exception {
@@ -30,7 +33,11 @@ class PizzaioloOrderControllerTest {
         reception.receive(UUID.randomUUID(), new OrderCreatedEvent(id, Instant.now(),
                 List.of(new OrderCreatedEvent.PizzaSnapshot("Margherita", 2, List.of("Mozzarella")))));
         mvc.perform(get("/api/v1/pizzaiolo/orders"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[0].orderId").value(id));
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].orderId").value(id))
+                .andExpect(jsonPath("$[0].status").value("CONFIRMED"))
+                .andExpect(jsonPath("$[0].pizzas[0].name").value("Margherita"))
+                .andExpect(jsonPath("$[0].pizzas[0].quantity").value(2))
+                .andExpect(jsonPath("$[0].pizzas[0].ingredients[0]").value("Mozzarella"));
         mvc.perform(post("/api/v1/pizzaiolo/orders/claim-next"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("IN_PREPARATION"))
                 .andExpect(jsonPath("$.pizzas[0].quantity").value(2))
@@ -40,13 +47,42 @@ class PizzaioloOrderControllerTest {
         mvc.perform(get("/api/v1/pizzaiolo/orders"))
                 .andExpect(status().isOk()).andExpect(content().json("[]"));
         mvc.perform(post("/api/v1/pizzaiolo/orders/" + id + "/complete"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.pizzas").doesNotExist());
         mvc.perform(post("/api/v1/pizzaiolo/orders/" + id + "/complete"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"));
     }
 
     @Test
+    void queueReturnsEachOrdersPizzasAndIngredientsInConfirmationOrder() throws Exception {
+        var firstId = "00000000-0000-0000-0000-000000000001";
+        var secondId = "00000000-0000-0000-0000-000000000002";
+        reception.receive(UUID.randomUUID(), new OrderCreatedEvent(firstId, Instant.now(), List.of(
+                new OrderCreatedEvent.PizzaSnapshot("Margherita", 2, List.of("Pomodoro", "Mozzarella")),
+                new OrderCreatedEvent.PizzaSnapshot("Marinara", 1, List.of("Aglio")))));
+        reception.receive(UUID.randomUUID(), new OrderCreatedEvent(secondId, Instant.now(), List.of(
+                new OrderCreatedEvent.PizzaSnapshot("Bianca", 3, List.of()))));
+        jdbc.update("update kitchen_orders set confirmed_at = ?", java.sql.Timestamp.from(Instant.EPOCH));
+
+        mvc.perform(get("/api/v1/pizzaiolo/orders"))
+                .andExpect(status().isOk())
+                .andExpect(content().json("""
+                        [
+                          {"orderId":"00000000-0000-0000-0000-000000000001","status":"CONFIRMED",
+                           "pizzas":[
+                             {"name":"Margherita","quantity":2,"ingredients":["Pomodoro","Mozzarella"]},
+                             {"name":"Marinara","quantity":1,"ingredients":["Aglio"]}
+                           ]},
+                          {"orderId":"00000000-0000-0000-0000-000000000002","status":"CONFIRMED",
+                           "pizzas":[{"name":"Bianca","quantity":3,"ingredients":[]}]}
+                        ]
+                        """, JsonCompareMode.STRICT));
+    }
+
+    @Test
     void emptyQueueAndMissingOrUnclaimedOrderHaveExplicitResponses() throws Exception {
+        mvc.perform(get("/api/v1/pizzaiolo/orders"))
+                .andExpect(status().isOk()).andExpect(content().json("[]"));
         mvc.perform(post("/api/v1/pizzaiolo/orders/claim-next"))
                 .andExpect(status().isNoContent()).andExpect(content().string(""));
         mvc.perform(post("/api/v1/pizzaiolo/orders/missing/complete"))

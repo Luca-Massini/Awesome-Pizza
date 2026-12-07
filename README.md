@@ -147,7 +147,19 @@ carico. Non richiede un body; se la coda è vuota, restituisce `[]`.
 [
   {
     "orderId": "64b7af4f-3b3c-4ce1-8088-a447df61c795",
-    "status": "CONFIRMED"
+    "status": "CONFIRMED",
+    "pizzas": [
+      {
+        "name": "Margherita",
+        "quantity": 2,
+        "ingredients": [
+          "Pomodoro San Marzano",
+          "Fior di latte",
+          "Basilico fresco",
+          "Olio extravergine d'oliva"
+        ]
+      }
+    ]
   }
 ]
 ```

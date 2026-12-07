@@ -1,6 +1,6 @@
 package com.awesomepizza.command;
 
-import com.awesomepizza.dto.PizzaioloOrderResponse;
+import com.awesomepizza.dto.KitchenQueueOrderResponse;
 import com.awesomepizza.command.architecture.AbstractCommand;
 import com.awesomepizza.command.architecture.CommandValidationOutcome;
 import org.springframework.stereotype.Component;
@@ -12,7 +12,7 @@ import java.util.List;
 @Component
 @RequiredArgsConstructor
 public class GetPizzaioloOrdersCommand
-        extends AbstractCommand<Void, List<PizzaioloOrderResponse>> {
+        extends AbstractCommand<Void, List<KitchenQueueOrderResponse>> {
     private final GetKitchenQueueService service;
 
     @Override
@@ -21,7 +21,7 @@ public class GetPizzaioloOrdersCommand
     }
 
     @Override
-    protected List<PizzaioloOrderResponse> executeInternal(Void input) {
+    protected List<KitchenQueueOrderResponse> executeInternal(Void input) {
         return service.getOrders();
     }
 }
