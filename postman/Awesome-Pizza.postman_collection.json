@@ -1,0 +1,2601 @@
+{
+  "info": {
+    "name": "Awesome Pizza",
+    "description": "Casi d'uso realistici e scenari tecnici da eseguire manualmente. Importare e selezionare anche l'environment locale.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "A - Casi d'uso realistici",
+      "description": "Eseguire ogni caso dall inizio alla fine, in ordine. Gli stati si propagano in modo asincrono; ripetere le richieste di attesa fino al risultato richiesto.",
+      "item": [
+        {
+          "name": "1 - Cliente ordina piu pizze",
+          "description": "Crea e completa il proprio ordine, poi verifica lo stato finale. Eseguire le richieste in ordine; la prima resetta le variabili operative Postman.",
+          "item": [
+            {
+              "name": "Crea primo ordine",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "['orderId', 'secondOrderId', 'claimedOrderId', 'idempotencyKey'].forEach(key => pm.environment.set(key, ''));",
+                      "console.log('Variabili scenario azzerate; URL e dati applicativi invariati.');",
+                      "pm.environment.unset('orderId');",
+                      "pm.environment.set('idempotencyKey', pm.variables.replaceIn('{{$guid}}'));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine accettato', () => pm.response.to.have.status(202));",
+                      "if (pm.response.code === 202) {",
+                      "  const body = pm.response.json();",
+                      "  pm.test('Risposta valida', () => { pm.expect(body.orderId).to.be.a('string').and.not.empty; pm.expect(body.status).to.eql('PENDING_CONFIRMATION'); });",
+                      "  if (typeof body.orderId === 'string' && body.orderId) pm.environment.set('orderId', body.orderId);",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{idempotencyKey}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"items\": [\n    { \"pizza\": \"Margherita\", \"quantity\": 2 },\n    { \"pizza\": \"Marinara\", \"quantity\": 1 }\n  ]\n}"
+                },
+                "url": "{{ordersBaseUrl}}/api/v1/orders"
+              },
+              "description": "\nAvviare lo scenario da questa richiesta: azzera le variabili operative Postman, non i dati del server."
+            },
+            {
+              "name": "Attendi stato CONFIRMED",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('orderId')) throw new Error('Creare prima il primo ordine.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Stato disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) { const body = pm.response.json(); pm.test('Ordine e stato validi', () => { pm.expect(body.orderId).to.eql(pm.environment.get('orderId')); pm.expect(['PENDING_CONFIRMATION', 'CONFIRMED', 'IN_PREPARATION', 'COMPLETED']).to.include(body.status); }); }",
+                      "if (pm.response.code === 200) pm.test('Stato atteso: CONFIRMED', () => pm.expect(pm.response.json().status).to.eql('CONFIRMED'));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{ordersBaseUrl}}/api/v1/orders/{{orderId}}"
+              },
+              "description": "Ripetere manualmente finche il test non passa: la propagazione e asincrona."
+            },
+            {
+              "name": "Visualizza coda",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Coda disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) {",
+                      "  const queue = pm.response.json();",
+                      "  pm.test('Ordini confermati con pizze e ingredienti', () => {",
+                      "    pm.expect(queue).to.be.an('array');",
+                      "    queue.forEach(order => { pm.expect(order.orderId).to.be.a('string'); pm.expect(order.status).to.eql('CONFIRMED'); pm.expect(order.pizzas).to.be.an('array'); order.pizzas.forEach(pizza => { pm.expect(pizza.name).to.be.a('string'); pm.expect(pizza.quantity).to.be.a('number').above(0); pm.expect(pizza.ingredients).to.be.an('array'); }); });",
+                      "  });",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders"
+              }
+            },
+            {
+              "name": "Prendi il prossimo ordine",
+              "description": "Verifica che il primo ordine in coda appartenga al caso prima del claim. Non eseguire insieme ad altri pizzaioli: la coda e condivisa.",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const expected = [pm.environment.get('orderId'), pm.environment.get('secondOrderId')].filter(Boolean);",
+                      "if (!expected.length) {",
+                      "  console.error('Claim bloccato: controllare la coda e gli ordini dello scenario.');",
+                      "  pm.test('Claim bloccato: creare prima gli ordini dello scenario', () => { throw new Error('Nessun ordine dello scenario'); });",
+                      "  pm.execution.skipRequest();",
+                      "} else {",
+                      "  pm.sendRequest({ url: pm.environment.get('kitchenBaseUrl') + '/api/v1/pizzaiolo/orders', method: 'GET', header: { Accept: 'application/json' } }, (error, response) => {",
+                      "    let queue;",
+                      "    if (!error && response && response.code === 200) {",
+                      "      try { queue = response.json(); } catch (parseError) { error = parseError; }",
+                      "    }",
+                      "    const allowed = Array.isArray(queue) && queue.length > 0 && expected.includes(queue[0].orderId);",
+                      "    if (!allowed) {",
+                      "      console.error('Claim bloccato: controllare la coda e gli ordini dello scenario.');",
+                      "      pm.test('Claim bloccato: ordine dello scenario non in testa alla coda', () => { throw new Error(error ? error.message : 'Attendere la conferma o verificare gli altri ordini in coda'); });",
+                      "      pm.execution.skipRequest();",
+                      "    }",
+                      "  });",
+                      "}"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine preso in carico', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) {",
+                      "  const body = pm.response.json();",
+                      "  pm.test('Risposta di presa in carico valida', () => { pm.expect(body.orderId).to.be.a('string').and.not.empty; pm.expect(body.status).to.eql('IN_PREPARATION'); pm.expect(body.pizzas).to.be.an('array'); });",
+                      "  if (typeof body.orderId === 'string' && body.orderId) pm.environment.set('claimedOrderId', body.orderId);",
+                      "}",
+                      "if (pm.response.code === 204) pm.environment.unset('claimedOrderId');",
+                      "if (pm.response.code === 200) pm.test('Claim relativo a ordine previsto', () => pm.expect(pm.response.json().orderId).to.eql(pm.environment.get('orderId')));",
+                      "if (pm.response.code === 200) pm.test('Ordine appartenente allo scenario', () => pm.expect([pm.environment.get('orderId'), pm.environment.get('secondOrderId')]).to.include(pm.response.json().orderId));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders/claim-next"
+              }
+            },
+            {
+              "name": "Completa ordine preso in carico",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('claimedOrderId')) throw new Error('Prendere prima un ordine in carico.');",
+                      "if (pm.environment.get('claimedOrderId') !== pm.environment.get('orderId')) throw new Error('Il claim non e relativo all ordine creato: completamento bloccato.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine completato', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) { const body = pm.response.json(); pm.test('ID e stato corretti', () => { pm.expect(body.orderId).to.eql(pm.environment.get('claimedOrderId')); pm.expect(body.status).to.eql('COMPLETED'); }); }"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders/{{claimedOrderId}}/complete"
+              }
+            },
+            {
+              "name": "Attendi stato COMPLETED",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('orderId')) throw new Error('Creare prima il primo ordine.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Stato disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) { const body = pm.response.json(); pm.test('Ordine e stato validi', () => { pm.expect(body.orderId).to.eql(pm.environment.get('orderId')); pm.expect(['PENDING_CONFIRMATION', 'CONFIRMED', 'IN_PREPARATION', 'COMPLETED']).to.include(body.status); }); }",
+                      "if (pm.response.code === 200) pm.test('Stato atteso: COMPLETED', () => pm.expect(pm.response.json().status).to.eql('COMPLETED'));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{ordersBaseUrl}}/api/v1/orders/{{orderId}}"
+              },
+              "description": "Ripetere manualmente finche il test non passa: la propagazione e asincrona."
+            }
+          ]
+        },
+        {
+          "name": "2 - Pizzaiolo prepara il prossimo ordine",
+          "description": "Crea un ordine per il pizzaiolo, attende la conferma, lo prende in carico e lo completa. La prima richiesta resetta le variabili operative Postman.",
+          "item": [
+            {
+              "name": "Crea primo ordine",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "['orderId', 'secondOrderId', 'claimedOrderId', 'idempotencyKey'].forEach(key => pm.environment.set(key, ''));",
+                      "console.log('Variabili scenario azzerate; URL e dati applicativi invariati.');",
+                      "pm.environment.unset('orderId');",
+                      "pm.environment.set('idempotencyKey', pm.variables.replaceIn('{{$guid}}'));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine accettato', () => pm.response.to.have.status(202));",
+                      "if (pm.response.code === 202) {",
+                      "  const body = pm.response.json();",
+                      "  pm.test('Risposta valida', () => { pm.expect(body.orderId).to.be.a('string').and.not.empty; pm.expect(body.status).to.eql('PENDING_CONFIRMATION'); });",
+                      "  if (typeof body.orderId === 'string' && body.orderId) pm.environment.set('orderId', body.orderId);",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{idempotencyKey}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"items\": [\n    { \"pizza\": \"Margherita\", \"quantity\": 2 },\n    { \"pizza\": \"Marinara\", \"quantity\": 1 }\n  ]\n}"
+                },
+                "url": "{{ordersBaseUrl}}/api/v1/orders"
+              },
+              "description": "\nAvviare lo scenario da questa richiesta: azzera le variabili operative Postman, non i dati del server."
+            },
+            {
+              "name": "Attendi stato CONFIRMED",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('orderId')) throw new Error('Creare prima il primo ordine.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Stato disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) { const body = pm.response.json(); pm.test('Ordine e stato validi', () => { pm.expect(body.orderId).to.eql(pm.environment.get('orderId')); pm.expect(['PENDING_CONFIRMATION', 'CONFIRMED', 'IN_PREPARATION', 'COMPLETED']).to.include(body.status); }); }",
+                      "if (pm.response.code === 200) pm.test('Stato atteso: CONFIRMED', () => pm.expect(pm.response.json().status).to.eql('CONFIRMED'));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{ordersBaseUrl}}/api/v1/orders/{{orderId}}"
+              },
+              "description": "Ripetere manualmente finche il test non passa: la propagazione e asincrona."
+            },
+            {
+              "name": "Visualizza coda",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Coda disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) {",
+                      "  const queue = pm.response.json();",
+                      "  pm.test('Ordini confermati con pizze e ingredienti', () => {",
+                      "    pm.expect(queue).to.be.an('array');",
+                      "    queue.forEach(order => { pm.expect(order.orderId).to.be.a('string'); pm.expect(order.status).to.eql('CONFIRMED'); pm.expect(order.pizzas).to.be.an('array'); order.pizzas.forEach(pizza => { pm.expect(pizza.name).to.be.a('string'); pm.expect(pizza.quantity).to.be.a('number').above(0); pm.expect(pizza.ingredients).to.be.an('array'); }); });",
+                      "  });",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders"
+              },
+              "description": ""
+            },
+            {
+              "name": "Prendi il prossimo ordine",
+              "description": "Verifica che il primo ordine in coda appartenga al caso prima del claim. Non eseguire insieme ad altri pizzaioli: la coda e condivisa.",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const expected = [pm.environment.get('orderId'), pm.environment.get('secondOrderId')].filter(Boolean);",
+                      "if (!expected.length) {",
+                      "  console.error('Claim bloccato: controllare la coda e gli ordini dello scenario.');",
+                      "  pm.test('Claim bloccato: creare prima gli ordini dello scenario', () => { throw new Error('Nessun ordine dello scenario'); });",
+                      "  pm.execution.skipRequest();",
+                      "} else {",
+                      "  pm.sendRequest({ url: pm.environment.get('kitchenBaseUrl') + '/api/v1/pizzaiolo/orders', method: 'GET', header: { Accept: 'application/json' } }, (error, response) => {",
+                      "    let queue;",
+                      "    if (!error && response && response.code === 200) {",
+                      "      try { queue = response.json(); } catch (parseError) { error = parseError; }",
+                      "    }",
+                      "    const allowed = Array.isArray(queue) && queue.length > 0 && expected.includes(queue[0].orderId);",
+                      "    if (!allowed) {",
+                      "      console.error('Claim bloccato: controllare la coda e gli ordini dello scenario.');",
+                      "      pm.test('Claim bloccato: ordine dello scenario non in testa alla coda', () => { throw new Error(error ? error.message : 'Attendere la conferma o verificare gli altri ordini in coda'); });",
+                      "      pm.execution.skipRequest();",
+                      "    }",
+                      "  });",
+                      "}"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine preso in carico', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) {",
+                      "  const body = pm.response.json();",
+                      "  pm.test('Risposta di presa in carico valida', () => { pm.expect(body.orderId).to.be.a('string').and.not.empty; pm.expect(body.status).to.eql('IN_PREPARATION'); pm.expect(body.pizzas).to.be.an('array'); });",
+                      "  if (typeof body.orderId === 'string' && body.orderId) pm.environment.set('claimedOrderId', body.orderId);",
+                      "}",
+                      "if (pm.response.code === 204) pm.environment.unset('claimedOrderId');",
+                      "if (pm.response.code === 200) pm.test('Ordine appartenente allo scenario', () => pm.expect([pm.environment.get('orderId'), pm.environment.get('secondOrderId')]).to.include(pm.response.json().orderId));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders/claim-next"
+              }
+            },
+            {
+              "name": "Completa ordine preso in carico",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('claimedOrderId')) throw new Error('Prendere prima un ordine in carico.');",
+                      "if (![pm.environment.get('orderId'), pm.environment.get('secondOrderId')].includes(pm.environment.get('claimedOrderId'))) throw new Error('Il claim non appartiene agli ordini dello scenario: completamento bloccato.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine completato', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) { const body = pm.response.json(); pm.test('ID e stato corretti', () => { pm.expect(body.orderId).to.eql(pm.environment.get('claimedOrderId')); pm.expect(body.status).to.eql('COMPLETED'); }); }"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders/{{claimedOrderId}}/complete"
+              }
+            },
+            {
+              "name": "Consulta stato ordine completato",
+              "description": "Lo stato nel servizio Orders è aggiornato in modo asincrono: ripetere la richiesta finché non compare COMPLETED.",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('claimedOrderId')) throw new Error('Prendere prima un ordine in carico.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Stato disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) pm.test('Ordine completato', () => { const body = pm.response.json(); pm.expect(body.orderId).to.eql(pm.environment.get('claimedOrderId')); pm.expect(body.status).to.eql('COMPLETED'); });"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{ordersBaseUrl}}/api/v1/orders/{{claimedOrderId}}"
+              }
+            },
+            {
+              "name": "Visualizza coda",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Coda disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) {",
+                      "  const queue = pm.response.json();",
+                      "  pm.test('Ordini confermati con pizze e ingredienti', () => {",
+                      "    pm.expect(queue).to.be.an('array');",
+                      "    queue.forEach(order => { pm.expect(order.orderId).to.be.a('string'); pm.expect(order.status).to.eql('CONFIRMED'); pm.expect(order.pizzas).to.be.an('array'); order.pizzas.forEach(pizza => { pm.expect(pizza.name).to.be.a('string'); pm.expect(pizza.quantity).to.be.a('number').above(0); pm.expect(pizza.ingredients).to.be.an('array'); }); });",
+                      "  });",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders"
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 - Due clienti ordinano",
+          "description": "Due clienti creano un ordine ciascuno; il pizzaiolo li prepara entrambi nell ordine effettivo della coda. La prima richiesta resetta le variabili operative Postman.",
+          "item": [
+            {
+              "name": "Crea primo ordine",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "['orderId', 'secondOrderId', 'claimedOrderId', 'idempotencyKey'].forEach(key => pm.environment.set(key, ''));",
+                      "console.log('Variabili scenario azzerate; URL e dati applicativi invariati.');",
+                      "pm.environment.unset('orderId');",
+                      "pm.environment.set('idempotencyKey', pm.variables.replaceIn('{{$guid}}'));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine accettato', () => pm.response.to.have.status(202));",
+                      "if (pm.response.code === 202) {",
+                      "  const body = pm.response.json();",
+                      "  pm.test('Risposta valida', () => { pm.expect(body.orderId).to.be.a('string').and.not.empty; pm.expect(body.status).to.eql('PENDING_CONFIRMATION'); });",
+                      "  if (typeof body.orderId === 'string' && body.orderId) pm.environment.set('orderId', body.orderId);",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{idempotencyKey}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"items\": [\n    { \"pizza\": \"Margherita\", \"quantity\": 2 },\n    { \"pizza\": \"Marinara\", \"quantity\": 1 }\n  ]\n}"
+                },
+                "url": "{{ordersBaseUrl}}/api/v1/orders"
+              },
+              "description": "\nAvviare lo scenario da questa richiesta: azzera le variabili operative Postman, non i dati del server."
+            },
+            {
+              "name": "Crea secondo ordine",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "pm.environment.unset('secondOrderId');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine accettato', () => pm.response.to.have.status(202));",
+                      "if (pm.response.code === 202) {",
+                      "  const body = pm.response.json();",
+                      "  pm.test('Risposta valida', () => { pm.expect(body.orderId).to.be.a('string').and.not.empty; pm.expect(body.status).to.eql('PENDING_CONFIRMATION'); });",
+                      "  if (typeof body.orderId === 'string' && body.orderId) pm.environment.set('secondOrderId', body.orderId);",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{$guid}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"items\": [\n    { \"pizza\": \"Diavola\", \"quantity\": 1 },\n    { \"pizza\": \"Bufalina\", \"quantity\": 2 }\n  ]\n}"
+                },
+                "url": "{{ordersBaseUrl}}/api/v1/orders"
+              }
+            },
+            {
+              "name": "Attendi stato CONFIRMED",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('orderId')) throw new Error('Creare prima il primo ordine.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Stato disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) { const body = pm.response.json(); pm.test('Ordine e stato validi', () => { pm.expect(body.orderId).to.eql(pm.environment.get('orderId')); pm.expect(['PENDING_CONFIRMATION', 'CONFIRMED', 'IN_PREPARATION', 'COMPLETED']).to.include(body.status); }); }",
+                      "if (pm.response.code === 200) pm.test('Stato atteso: CONFIRMED', () => pm.expect(pm.response.json().status).to.eql('CONFIRMED'));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{ordersBaseUrl}}/api/v1/orders/{{orderId}}"
+              },
+              "description": "Ripetere manualmente finche il test non passa: la propagazione e asincrona."
+            },
+            {
+              "name": "Attendi stato CONFIRMED - secondo ordine",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('secondOrderId')) throw new Error('Creare prima il secondo ordine.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Stato disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) { const body = pm.response.json(); pm.test('Ordine e stato validi', () => { pm.expect(body.orderId).to.eql(pm.environment.get('secondOrderId')); pm.expect(['PENDING_CONFIRMATION', 'CONFIRMED', 'IN_PREPARATION', 'COMPLETED']).to.include(body.status); }); }",
+                      "if (pm.response.code === 200) pm.test('Stato atteso: CONFIRMED', () => pm.expect(pm.response.json().status).to.eql('CONFIRMED'));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{ordersBaseUrl}}/api/v1/orders/{{secondOrderId}}"
+              },
+              "description": "Ripetere manualmente finche il test non passa: la propagazione e asincrona."
+            },
+            {
+              "name": "Visualizza coda",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Coda disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) {",
+                      "  const queue = pm.response.json();",
+                      "  pm.test('Ordini confermati con pizze e ingredienti', () => {",
+                      "    pm.expect(queue).to.be.an('array');",
+                      "    queue.forEach(order => { pm.expect(order.orderId).to.be.a('string'); pm.expect(order.status).to.eql('CONFIRMED'); pm.expect(order.pizzas).to.be.an('array'); order.pizzas.forEach(pizza => { pm.expect(pizza.name).to.be.a('string'); pm.expect(pizza.quantity).to.be.a('number').above(0); pm.expect(pizza.ingredients).to.be.an('array'); }); });",
+                      "  });",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders"
+              }
+            },
+            {
+              "name": "Prendi il prossimo ordine",
+              "description": "Verifica che il primo ordine in coda appartenga al caso prima del claim. Non eseguire insieme ad altri pizzaioli: la coda e condivisa.",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const expected = [pm.environment.get('orderId'), pm.environment.get('secondOrderId')].filter(Boolean);",
+                      "if (!expected.length) {",
+                      "  console.error('Claim bloccato: controllare la coda e gli ordini dello scenario.');",
+                      "  pm.test('Claim bloccato: creare prima gli ordini dello scenario', () => { throw new Error('Nessun ordine dello scenario'); });",
+                      "  pm.execution.skipRequest();",
+                      "} else {",
+                      "  pm.sendRequest({ url: pm.environment.get('kitchenBaseUrl') + '/api/v1/pizzaiolo/orders', method: 'GET', header: { Accept: 'application/json' } }, (error, response) => {",
+                      "    let queue;",
+                      "    if (!error && response && response.code === 200) {",
+                      "      try { queue = response.json(); } catch (parseError) { error = parseError; }",
+                      "    }",
+                      "    const allowed = Array.isArray(queue) && queue.length > 0 && expected.includes(queue[0].orderId);",
+                      "    if (!allowed) {",
+                      "      console.error('Claim bloccato: controllare la coda e gli ordini dello scenario.');",
+                      "      pm.test('Claim bloccato: ordine dello scenario non in testa alla coda', () => { throw new Error(error ? error.message : 'Attendere la conferma o verificare gli altri ordini in coda'); });",
+                      "      pm.execution.skipRequest();",
+                      "    }",
+                      "  });",
+                      "}"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine preso in carico', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) {",
+                      "  const body = pm.response.json();",
+                      "  pm.test('Risposta di presa in carico valida', () => { pm.expect(body.orderId).to.be.a('string').and.not.empty; pm.expect(body.status).to.eql('IN_PREPARATION'); pm.expect(body.pizzas).to.be.an('array'); });",
+                      "  if (typeof body.orderId === 'string' && body.orderId) pm.environment.set('claimedOrderId', body.orderId);",
+                      "}",
+                      "if (pm.response.code === 204) pm.environment.unset('claimedOrderId');",
+                      "if (pm.response.code === 200) pm.test('Ordine appartenente allo scenario', () => pm.expect([pm.environment.get('orderId'), pm.environment.get('secondOrderId')]).to.include(pm.response.json().orderId));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders/claim-next"
+              }
+            },
+            {
+              "name": "Completa ordine preso in carico",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('claimedOrderId')) throw new Error('Prendere prima un ordine in carico.');",
+                      "if (![pm.environment.get('orderId'), pm.environment.get('secondOrderId')].includes(pm.environment.get('claimedOrderId'))) throw new Error('Il claim non appartiene agli ordini dello scenario: completamento bloccato.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine completato', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) { const body = pm.response.json(); pm.test('ID e stato corretti', () => { pm.expect(body.orderId).to.eql(pm.environment.get('claimedOrderId')); pm.expect(body.status).to.eql('COMPLETED'); }); }"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders/{{claimedOrderId}}/complete"
+              }
+            },
+            {
+              "name": "Consulta stato ordine completato",
+              "description": "Lo stato nel servizio Orders è aggiornato in modo asincrono: ripetere la richiesta finché non compare COMPLETED.",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('claimedOrderId')) throw new Error('Prendere prima un ordine in carico.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Stato disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) pm.test('Ordine completato', () => { const body = pm.response.json(); pm.expect(body.orderId).to.eql(pm.environment.get('claimedOrderId')); pm.expect(body.status).to.eql('COMPLETED'); });"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{ordersBaseUrl}}/api/v1/orders/{{claimedOrderId}}"
+              }
+            },
+            {
+              "name": "Visualizza coda",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Coda disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) {",
+                      "  const queue = pm.response.json();",
+                      "  pm.test('Ordini confermati con pizze e ingredienti', () => {",
+                      "    pm.expect(queue).to.be.an('array');",
+                      "    queue.forEach(order => { pm.expect(order.orderId).to.be.a('string'); pm.expect(order.status).to.eql('CONFIRMED'); pm.expect(order.pizzas).to.be.an('array'); order.pizzas.forEach(pizza => { pm.expect(pizza.name).to.be.a('string'); pm.expect(pizza.quantity).to.be.a('number').above(0); pm.expect(pizza.ingredients).to.be.an('array'); }); });",
+                      "  });",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders"
+              }
+            },
+            {
+              "name": "Prendi il prossimo ordine",
+              "description": "Verifica che il primo ordine in coda appartenga al caso prima del claim. Non eseguire insieme ad altri pizzaioli: la coda e condivisa.",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const expected = [pm.environment.get('orderId'), pm.environment.get('secondOrderId')].filter(Boolean);",
+                      "if (!expected.length) {",
+                      "  console.error('Claim bloccato: controllare la coda e gli ordini dello scenario.');",
+                      "  pm.test('Claim bloccato: creare prima gli ordini dello scenario', () => { throw new Error('Nessun ordine dello scenario'); });",
+                      "  pm.execution.skipRequest();",
+                      "} else {",
+                      "  pm.sendRequest({ url: pm.environment.get('kitchenBaseUrl') + '/api/v1/pizzaiolo/orders', method: 'GET', header: { Accept: 'application/json' } }, (error, response) => {",
+                      "    let queue;",
+                      "    if (!error && response && response.code === 200) {",
+                      "      try { queue = response.json(); } catch (parseError) { error = parseError; }",
+                      "    }",
+                      "    const allowed = Array.isArray(queue) && queue.length > 0 && expected.includes(queue[0].orderId);",
+                      "    if (!allowed) {",
+                      "      console.error('Claim bloccato: controllare la coda e gli ordini dello scenario.');",
+                      "      pm.test('Claim bloccato: ordine dello scenario non in testa alla coda', () => { throw new Error(error ? error.message : 'Attendere la conferma o verificare gli altri ordini in coda'); });",
+                      "      pm.execution.skipRequest();",
+                      "    }",
+                      "  });",
+                      "}"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine preso in carico', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) {",
+                      "  const body = pm.response.json();",
+                      "  pm.test('Risposta di presa in carico valida', () => { pm.expect(body.orderId).to.be.a('string').and.not.empty; pm.expect(body.status).to.eql('IN_PREPARATION'); pm.expect(body.pizzas).to.be.an('array'); });",
+                      "  if (typeof body.orderId === 'string' && body.orderId) pm.environment.set('claimedOrderId', body.orderId);",
+                      "}",
+                      "if (pm.response.code === 204) pm.environment.unset('claimedOrderId');",
+                      "if (pm.response.code === 200) pm.test('Ordine appartenente allo scenario', () => pm.expect([pm.environment.get('orderId'), pm.environment.get('secondOrderId')]).to.include(pm.response.json().orderId));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders/claim-next"
+              }
+            },
+            {
+              "name": "Completa ordine preso in carico",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('claimedOrderId')) throw new Error('Prendere prima un ordine in carico.');",
+                      "if (![pm.environment.get('orderId'), pm.environment.get('secondOrderId')].includes(pm.environment.get('claimedOrderId'))) throw new Error('Il claim non appartiene agli ordini dello scenario: completamento bloccato.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine completato', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) { const body = pm.response.json(); pm.test('ID e stato corretti', () => { pm.expect(body.orderId).to.eql(pm.environment.get('claimedOrderId')); pm.expect(body.status).to.eql('COMPLETED'); }); }"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders/{{claimedOrderId}}/complete"
+              }
+            },
+            {
+              "name": "Consulta stato ordine completato",
+              "description": "Lo stato nel servizio Orders è aggiornato in modo asincrono: ripetere la richiesta finché non compare COMPLETED.",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('claimedOrderId')) throw new Error('Prendere prima un ordine in carico.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Stato disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) pm.test('Ordine completato', () => { const body = pm.response.json(); pm.expect(body.orderId).to.eql(pm.environment.get('claimedOrderId')); pm.expect(body.status).to.eql('COMPLETED'); });"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{ordersBaseUrl}}/api/v1/orders/{{claimedOrderId}}"
+              }
+            },
+            {
+              "name": "Visualizza coda",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Coda disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) {",
+                      "  const queue = pm.response.json();",
+                      "  pm.test('Ordini confermati con pizze e ingredienti', () => {",
+                      "    pm.expect(queue).to.be.an('array');",
+                      "    queue.forEach(order => { pm.expect(order.orderId).to.be.a('string'); pm.expect(order.status).to.eql('CONFIRMED'); pm.expect(order.pizzas).to.be.an('array'); order.pizzas.forEach(pizza => { pm.expect(pizza.name).to.be.a('string'); pm.expect(pizza.quantity).to.be.a('number').above(0); pm.expect(pizza.ingredients).to.be.an('array'); }); });",
+                      "  });",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders"
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 - Cliente e pizzaiolo seguono gli stream",
+          "description": "Crea un ordine, apre gli stream separatamente e usa le richieste di questo caso per completarlo. Gli stream restano aperti: chiuderli manualmente. La prima richiesta resetta le variabili operative Postman.",
+          "item": [
+            {
+              "name": "Crea primo ordine",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "['orderId', 'secondOrderId', 'claimedOrderId', 'idempotencyKey'].forEach(key => pm.environment.set(key, ''));",
+                      "console.log('Variabili scenario azzerate; URL e dati applicativi invariati.');",
+                      "pm.environment.unset('orderId');",
+                      "pm.environment.set('idempotencyKey', pm.variables.replaceIn('{{$guid}}'));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine accettato', () => pm.response.to.have.status(202));",
+                      "if (pm.response.code === 202) {",
+                      "  const body = pm.response.json();",
+                      "  pm.test('Risposta valida', () => { pm.expect(body.orderId).to.be.a('string').and.not.empty; pm.expect(body.status).to.eql('PENDING_CONFIRMATION'); });",
+                      "  if (typeof body.orderId === 'string' && body.orderId) pm.environment.set('orderId', body.orderId);",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{idempotencyKey}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"items\": [\n    { \"pizza\": \"Margherita\", \"quantity\": 2 },\n    { \"pizza\": \"Marinara\", \"quantity\": 1 }\n  ]\n}"
+                },
+                "url": "{{ordersBaseUrl}}/api/v1/orders"
+              },
+              "description": "\nAvviare lo scenario da questa richiesta: azzera le variabili operative Postman, non i dati del server."
+            },
+            {
+              "name": "Attendi stato CONFIRMED",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('orderId')) throw new Error('Creare prima il primo ordine.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Stato disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) { const body = pm.response.json(); pm.test('Ordine e stato validi', () => { pm.expect(body.orderId).to.eql(pm.environment.get('orderId')); pm.expect(['PENDING_CONFIRMATION', 'CONFIRMED', 'IN_PREPARATION', 'COMPLETED']).to.include(body.status); }); }",
+                      "if (pm.response.code === 200) pm.test('Stato atteso: CONFIRMED', () => pm.expect(pm.response.json().status).to.eql('CONFIRMED'));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{ordersBaseUrl}}/api/v1/orders/{{orderId}}"
+              },
+              "description": "Ripetere manualmente finche il test non passa: la propagazione e asincrona."
+            },
+            {
+              "name": "Stream stato primo ordine",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('orderId')) throw new Error('Creare prima il primo ordine.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "text/event-stream"
+                  }
+                ],
+                "url": "{{ordersBaseUrl}}/api/v1/orders/{{orderId}}/stream"
+              }
+            },
+            {
+              "name": "Stream coda pizzaiolo",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "text/event-stream"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders/stream"
+              }
+            },
+            {
+              "name": "Visualizza coda",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Coda disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) {",
+                      "  const queue = pm.response.json();",
+                      "  pm.test('Ordini confermati con pizze e ingredienti', () => {",
+                      "    pm.expect(queue).to.be.an('array');",
+                      "    queue.forEach(order => { pm.expect(order.orderId).to.be.a('string'); pm.expect(order.status).to.eql('CONFIRMED'); pm.expect(order.pizzas).to.be.an('array'); order.pizzas.forEach(pizza => { pm.expect(pizza.name).to.be.a('string'); pm.expect(pizza.quantity).to.be.a('number').above(0); pm.expect(pizza.ingredients).to.be.an('array'); }); });",
+                      "  });",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders"
+              }
+            },
+            {
+              "name": "Prendi il prossimo ordine",
+              "description": "Verifica che il primo ordine in coda appartenga al caso prima del claim. Non eseguire insieme ad altri pizzaioli: la coda e condivisa.",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const expected = [pm.environment.get('orderId'), pm.environment.get('secondOrderId')].filter(Boolean);",
+                      "if (!expected.length) {",
+                      "  console.error('Claim bloccato: controllare la coda e gli ordini dello scenario.');",
+                      "  pm.test('Claim bloccato: creare prima gli ordini dello scenario', () => { throw new Error('Nessun ordine dello scenario'); });",
+                      "  pm.execution.skipRequest();",
+                      "} else {",
+                      "  pm.sendRequest({ url: pm.environment.get('kitchenBaseUrl') + '/api/v1/pizzaiolo/orders', method: 'GET', header: { Accept: 'application/json' } }, (error, response) => {",
+                      "    let queue;",
+                      "    if (!error && response && response.code === 200) {",
+                      "      try { queue = response.json(); } catch (parseError) { error = parseError; }",
+                      "    }",
+                      "    const allowed = Array.isArray(queue) && queue.length > 0 && expected.includes(queue[0].orderId);",
+                      "    if (!allowed) {",
+                      "      console.error('Claim bloccato: controllare la coda e gli ordini dello scenario.');",
+                      "      pm.test('Claim bloccato: ordine dello scenario non in testa alla coda', () => { throw new Error(error ? error.message : 'Attendere la conferma o verificare gli altri ordini in coda'); });",
+                      "      pm.execution.skipRequest();",
+                      "    }",
+                      "  });",
+                      "}"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine preso in carico', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) {",
+                      "  const body = pm.response.json();",
+                      "  pm.test('Risposta di presa in carico valida', () => { pm.expect(body.orderId).to.be.a('string').and.not.empty; pm.expect(body.status).to.eql('IN_PREPARATION'); pm.expect(body.pizzas).to.be.an('array'); });",
+                      "  if (typeof body.orderId === 'string' && body.orderId) pm.environment.set('claimedOrderId', body.orderId);",
+                      "}",
+                      "if (pm.response.code === 204) pm.environment.unset('claimedOrderId');",
+                      "if (pm.response.code === 200) pm.test('Claim relativo a ordine previsto', () => pm.expect(pm.response.json().orderId).to.eql(pm.environment.get('orderId')));",
+                      "if (pm.response.code === 200) pm.test('Ordine appartenente allo scenario', () => pm.expect([pm.environment.get('orderId'), pm.environment.get('secondOrderId')]).to.include(pm.response.json().orderId));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders/claim-next"
+              }
+            },
+            {
+              "name": "Completa ordine preso in carico",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('claimedOrderId')) throw new Error('Prendere prima un ordine in carico.');",
+                      "if (pm.environment.get('claimedOrderId') !== pm.environment.get('orderId')) throw new Error('Il claim non e relativo all ordine creato: completamento bloccato.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine completato', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) { const body = pm.response.json(); pm.test('ID e stato corretti', () => { pm.expect(body.orderId).to.eql(pm.environment.get('claimedOrderId')); pm.expect(body.status).to.eql('COMPLETED'); }); }"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders/{{claimedOrderId}}/complete"
+              }
+            },
+            {
+              "name": "Attendi stato COMPLETED",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('orderId')) throw new Error('Creare prima il primo ordine.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Stato disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) { const body = pm.response.json(); pm.test('Ordine e stato validi', () => { pm.expect(body.orderId).to.eql(pm.environment.get('orderId')); pm.expect(['PENDING_CONFIRMATION', 'CONFIRMED', 'IN_PREPARATION', 'COMPLETED']).to.include(body.status); }); }",
+                      "if (pm.response.code === 200) pm.test('Stato atteso: COMPLETED', () => pm.expect(pm.response.json().status).to.eql('COMPLETED'));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{ordersBaseUrl}}/api/v1/orders/{{orderId}}"
+              },
+              "description": "Ripetere manualmente finche il test non passa: la propagazione e asincrona."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "B - Scenari tecnici",
+      "description": "Ogni scenario parte dal reset delle variabili Postman e usa i propri dati. Eseguire tutte le richieste in ordine.",
+      "item": [
+        {
+          "name": "1 - Idempotenza",
+          "description": "Verifica riutilizzo e conflitto della chiave di idempotenza, quindi completa il proprio ordine. La prima richiesta resetta le variabili operative Postman.",
+          "item": [
+            {
+              "name": "Crea primo ordine",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "['orderId', 'secondOrderId', 'claimedOrderId', 'idempotencyKey'].forEach(key => pm.environment.set(key, ''));",
+                      "console.log('Variabili scenario azzerate; URL e dati applicativi invariati.');",
+                      "pm.environment.unset('orderId');",
+                      "pm.environment.set('idempotencyKey', pm.variables.replaceIn('{{$guid}}'));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine accettato', () => pm.response.to.have.status(202));",
+                      "if (pm.response.code === 202) {",
+                      "  const body = pm.response.json();",
+                      "  pm.test('Risposta valida', () => { pm.expect(body.orderId).to.be.a('string').and.not.empty; pm.expect(body.status).to.eql('PENDING_CONFIRMATION'); });",
+                      "  if (typeof body.orderId === 'string' && body.orderId) pm.environment.set('orderId', body.orderId);",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{idempotencyKey}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"items\": [\n    { \"pizza\": \"Margherita\", \"quantity\": 2 },\n    { \"pizza\": \"Marinara\", \"quantity\": 1 }\n  ]\n}"
+                },
+                "url": "{{ordersBaseUrl}}/api/v1/orders"
+              },
+              "description": "\nAvviare lo scenario da questa richiesta: azzera le variabili operative Postman, non i dati del server."
+            },
+            {
+              "name": "Ripeti primo ordine - stessa chiave e body",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('orderId') || !pm.environment.get('idempotencyKey')) throw new Error('Creare prima il primo ordine.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Stessa risposta accettata', () => pm.response.to.have.status(202));",
+                      "if (pm.response.code === 202) { const body = pm.response.json(); pm.test('Stesso ordine', () => { pm.expect(body.orderId).to.eql(pm.environment.get('orderId')); pm.expect(body.status).to.eql('PENDING_CONFIRMATION'); }); }"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{idempotencyKey}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"items\": [\n    { \"pizza\": \"Margherita\", \"quantity\": 2 },\n    { \"pizza\": \"Marinara\", \"quantity\": 1 }\n  ]\n}"
+                },
+                "url": "{{ordersBaseUrl}}/api/v1/orders"
+              }
+            },
+            {
+              "name": "Conflitto - stessa chiave, body diverso",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('idempotencyKey')) throw new Error('Creare prima il primo ordine.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Conflitto di idempotenza', () => { pm.response.to.have.status(409); pm.expect(pm.response.json().code).to.eql('IDEMPOTENCY_KEY_CONFLICT'); });"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{idempotencyKey}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"items\": [{ \"pizza\": \"Margherita\", \"quantity\": 1 }] }"
+                },
+                "url": "{{ordersBaseUrl}}/api/v1/orders"
+              }
+            },
+            {
+              "name": "Attendi stato CONFIRMED",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('orderId')) throw new Error('Creare prima il primo ordine.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Stato disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) { const body = pm.response.json(); pm.test('Ordine e stato validi', () => { pm.expect(body.orderId).to.eql(pm.environment.get('orderId')); pm.expect(['PENDING_CONFIRMATION', 'CONFIRMED', 'IN_PREPARATION', 'COMPLETED']).to.include(body.status); }); }",
+                      "if (pm.response.code === 200) pm.test('Stato atteso: CONFIRMED', () => pm.expect(pm.response.json().status).to.eql('CONFIRMED'));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{ordersBaseUrl}}/api/v1/orders/{{orderId}}"
+              },
+              "description": "Ripetere manualmente finche il test non passa: la propagazione e asincrona."
+            },
+            {
+              "name": "Visualizza coda",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Coda disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) {",
+                      "  const queue = pm.response.json();",
+                      "  pm.test('Ordini confermati con pizze e ingredienti', () => {",
+                      "    pm.expect(queue).to.be.an('array');",
+                      "    queue.forEach(order => { pm.expect(order.orderId).to.be.a('string'); pm.expect(order.status).to.eql('CONFIRMED'); pm.expect(order.pizzas).to.be.an('array'); order.pizzas.forEach(pizza => { pm.expect(pizza.name).to.be.a('string'); pm.expect(pizza.quantity).to.be.a('number').above(0); pm.expect(pizza.ingredients).to.be.an('array'); }); });",
+                      "  });",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders"
+              }
+            },
+            {
+              "name": "Prendi il prossimo ordine",
+              "description": "Verifica che il primo ordine in coda appartenga al caso prima del claim. Non eseguire insieme ad altri pizzaioli: la coda e condivisa.",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const expected = [pm.environment.get('orderId'), pm.environment.get('secondOrderId')].filter(Boolean);",
+                      "if (!expected.length) {",
+                      "  console.error('Claim bloccato: controllare la coda e gli ordini dello scenario.');",
+                      "  pm.test('Claim bloccato: creare prima gli ordini dello scenario', () => { throw new Error('Nessun ordine dello scenario'); });",
+                      "  pm.execution.skipRequest();",
+                      "} else {",
+                      "  pm.sendRequest({ url: pm.environment.get('kitchenBaseUrl') + '/api/v1/pizzaiolo/orders', method: 'GET', header: { Accept: 'application/json' } }, (error, response) => {",
+                      "    let queue;",
+                      "    if (!error && response && response.code === 200) {",
+                      "      try { queue = response.json(); } catch (parseError) { error = parseError; }",
+                      "    }",
+                      "    const allowed = Array.isArray(queue) && queue.length > 0 && expected.includes(queue[0].orderId);",
+                      "    if (!allowed) {",
+                      "      console.error('Claim bloccato: controllare la coda e gli ordini dello scenario.');",
+                      "      pm.test('Claim bloccato: ordine dello scenario non in testa alla coda', () => { throw new Error(error ? error.message : 'Attendere la conferma o verificare gli altri ordini in coda'); });",
+                      "      pm.execution.skipRequest();",
+                      "    }",
+                      "  });",
+                      "}"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine preso in carico', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) {",
+                      "  const body = pm.response.json();",
+                      "  pm.test('Risposta di presa in carico valida', () => { pm.expect(body.orderId).to.be.a('string').and.not.empty; pm.expect(body.status).to.eql('IN_PREPARATION'); pm.expect(body.pizzas).to.be.an('array'); });",
+                      "  if (typeof body.orderId === 'string' && body.orderId) pm.environment.set('claimedOrderId', body.orderId);",
+                      "}",
+                      "if (pm.response.code === 204) pm.environment.unset('claimedOrderId');",
+                      "if (pm.response.code === 200) pm.test('Claim relativo a ordine previsto', () => pm.expect(pm.response.json().orderId).to.eql(pm.environment.get('orderId')));",
+                      "if (pm.response.code === 200) pm.test('Ordine appartenente allo scenario', () => pm.expect([pm.environment.get('orderId'), pm.environment.get('secondOrderId')]).to.include(pm.response.json().orderId));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders/claim-next"
+              }
+            },
+            {
+              "name": "Completa ordine preso in carico",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('claimedOrderId')) throw new Error('Prendere prima un ordine in carico.');",
+                      "if (pm.environment.get('claimedOrderId') !== pm.environment.get('orderId')) throw new Error('Il claim non e relativo all ordine creato: completamento bloccato.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine completato', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) { const body = pm.response.json(); pm.test('ID e stato corretti', () => { pm.expect(body.orderId).to.eql(pm.environment.get('claimedOrderId')); pm.expect(body.status).to.eql('COMPLETED'); }); }"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders/{{claimedOrderId}}/complete"
+              }
+            },
+            {
+              "name": "Attendi stato COMPLETED",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('orderId')) throw new Error('Creare prima il primo ordine.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Stato disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) { const body = pm.response.json(); pm.test('Ordine e stato validi', () => { pm.expect(body.orderId).to.eql(pm.environment.get('orderId')); pm.expect(['PENDING_CONFIRMATION', 'CONFIRMED', 'IN_PREPARATION', 'COMPLETED']).to.include(body.status); }); }",
+                      "if (pm.response.code === 200) pm.test('Stato atteso: COMPLETED', () => pm.expect(pm.response.json().status).to.eql('COMPLETED'));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{ordersBaseUrl}}/api/v1/orders/{{orderId}}"
+              },
+              "description": "Ripetere manualmente finche il test non passa: la propagazione e asincrona."
+            }
+          ]
+        },
+        {
+          "name": "2 - Validazione richieste",
+          "description": "Richieste indipendenti; la pizza Carbonara deve essere disattivata come nel catalogo iniziale. Iniziare dalla prima richiesta: azzera le variabili operative Postman, non i dati del server.",
+          "item": [
+            {
+              "name": "Ordine vuoto - 400",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "['orderId', 'secondOrderId', 'claimedOrderId', 'idempotencyKey'].forEach(key => pm.environment.set(key, ''));",
+                      "console.log('Variabili scenario azzerate; URL e dati applicativi invariati.');"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine vuoto rifiutato', () => pm.response.to.have.status(400));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{$guid}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"items\": [] }"
+                },
+                "url": "{{ordersBaseUrl}}/api/v1/orders"
+              },
+              "description": "\nAvviare lo scenario da questa richiesta: azzera le variabili operative Postman, non i dati del server."
+            },
+            {
+              "name": "Quantita zero - 400",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Quantita non valida rifiutata', () => pm.response.to.have.status(400));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{$guid}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"items\": [{ \"pizza\": \"Margherita\", \"quantity\": 0 }] }"
+                },
+                "url": "{{ordersBaseUrl}}/api/v1/orders"
+              }
+            },
+            {
+              "name": "Pizza inesistente - 400",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Pizza inesistente rifiutata', () => { pm.response.to.have.status(400); pm.expect(pm.response.json().code).to.eql('PIZZA_NOT_FOUND'); });"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{$guid}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"items\": [{ \"pizza\": \"Pizza inesistente\", \"quantity\": 1 }] }"
+                },
+                "url": "{{ordersBaseUrl}}/api/v1/orders"
+              }
+            },
+            {
+              "name": "Pizza non disponibile - 400",
+              "description": "Usa Carbonara, disattivata nel catalogo iniziale; se il catalogo è stato modificato adattare la richiesta.",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Pizza non disponibile rifiutata', () => { pm.response.to.have.status(400); pm.expect(pm.response.json().code).to.eql('PIZZA_NOT_ON_MENU'); });"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{$guid}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"items\": [{ \"pizza\": \"Carbonara\", \"quantity\": 1 }] }"
+                },
+                "url": "{{ordersBaseUrl}}/api/v1/orders"
+              }
+            },
+            {
+              "name": "Chiave idempotenza assente - 400",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Chiave obbligatoria', () => { pm.response.to.have.status(400); pm.expect(pm.response.json().code).to.eql('INVALID_IDEMPOTENCY_KEY'); });"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ \"items\": [{ \"pizza\": \"Margherita\", \"quantity\": 1 }] }"
+                },
+                "url": "{{ordersBaseUrl}}/api/v1/orders"
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 - Ordine inesistente",
+          "description": "Genera un nuovo UUID e verifica che non esista nei due servizi. La prima richiesta resetta le variabili operative Postman.",
+          "item": [
+            {
+              "name": "Consulta ordine inesistente - 404",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "['orderId', 'secondOrderId', 'claimedOrderId', 'idempotencyKey'].forEach(key => pm.environment.set(key, ''));",
+                      "console.log('Variabili scenario azzerate; URL e dati applicativi invariati.');",
+                      "pm.environment.set('orderId', pm.variables.replaceIn('{{$guid}}'));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine non trovato', () => { pm.response.to.have.status(404); pm.expect(pm.response.json().code).to.eql('ORDER_NOT_FOUND'); });"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{ordersBaseUrl}}/api/v1/orders/{{orderId}}"
+              },
+              "description": "\nAvviare lo scenario da questa richiesta: azzera le variabili operative Postman, non i dati del server."
+            },
+            {
+              "name": "Completa ordine inesistente - 404",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (!pm.environment.get('orderId')) throw new Error('Eseguire prima la ricerca dell ordine inesistente.');"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine non trovato', () => { pm.response.to.have.status(404); pm.expect(pm.response.json().code).to.eql('ORDER_NOT_FOUND'); });"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders/{{orderId}}/complete"
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 - Un solo ordine in preparazione",
+          "description": "Crea e prende in carico il proprio ordine, verifica il conflitto su un secondo claim e completa l ordine. La prima richiesta resetta le variabili operative Postman.",
+          "item": [
+            {
+              "name": "Crea primo ordine",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "['orderId', 'secondOrderId', 'claimedOrderId', 'idempotencyKey'].forEach(key => pm.environment.set(key, ''));",
+                      "console.log('Variabili scenario azzerate; URL e dati applicativi invariati.');",
+                      "pm.environment.unset('orderId');",
+                      "pm.environment.set('idempotencyKey', pm.variables.replaceIn('{{$guid}}'));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine accettato', () => pm.response.to.have.status(202));",
+                      "if (pm.response.code === 202) {",
+                      "  const body = pm.response.json();",
+                      "  pm.test('Risposta valida', () => { pm.expect(body.orderId).to.be.a('string').and.not.empty; pm.expect(body.status).to.eql('PENDING_CONFIRMATION'); });",
+                      "  if (typeof body.orderId === 'string' && body.orderId) pm.environment.set('orderId', body.orderId);",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{idempotencyKey}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"items\": [\n    { \"pizza\": \"Margherita\", \"quantity\": 2 },\n    { \"pizza\": \"Marinara\", \"quantity\": 1 }\n  ]\n}"
+                },
+                "url": "{{ordersBaseUrl}}/api/v1/orders"
+              },
+              "description": "\nAvviare lo scenario da questa richiesta: azzera le variabili operative Postman, non i dati del server."
+            },
+            {
+              "name": "Attendi stato CONFIRMED",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('orderId')) throw new Error('Creare prima il primo ordine.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Stato disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) { const body = pm.response.json(); pm.test('Ordine e stato validi', () => { pm.expect(body.orderId).to.eql(pm.environment.get('orderId')); pm.expect(['PENDING_CONFIRMATION', 'CONFIRMED', 'IN_PREPARATION', 'COMPLETED']).to.include(body.status); }); }",
+                      "if (pm.response.code === 200) pm.test('Stato atteso: CONFIRMED', () => pm.expect(pm.response.json().status).to.eql('CONFIRMED'));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{ordersBaseUrl}}/api/v1/orders/{{orderId}}"
+              },
+              "description": "Ripetere manualmente finche il test non passa: la propagazione e asincrona."
+            },
+            {
+              "name": "Visualizza coda",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Coda disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) {",
+                      "  const queue = pm.response.json();",
+                      "  pm.test('Ordini confermati con pizze e ingredienti', () => {",
+                      "    pm.expect(queue).to.be.an('array');",
+                      "    queue.forEach(order => { pm.expect(order.orderId).to.be.a('string'); pm.expect(order.status).to.eql('CONFIRMED'); pm.expect(order.pizzas).to.be.an('array'); order.pizzas.forEach(pizza => { pm.expect(pizza.name).to.be.a('string'); pm.expect(pizza.quantity).to.be.a('number').above(0); pm.expect(pizza.ingredients).to.be.an('array'); }); });",
+                      "  });",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders"
+              },
+              "description": ""
+            },
+            {
+              "name": "Prendi il prossimo ordine",
+              "description": "Verifica che il primo ordine in coda appartenga al caso prima del claim. Non eseguire insieme ad altri pizzaioli: la coda e condivisa.",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const expected = [pm.environment.get('orderId'), pm.environment.get('secondOrderId')].filter(Boolean);",
+                      "if (!expected.length) {",
+                      "  console.error('Claim bloccato: controllare la coda e gli ordini dello scenario.');",
+                      "  pm.test('Claim bloccato: creare prima gli ordini dello scenario', () => { throw new Error('Nessun ordine dello scenario'); });",
+                      "  pm.execution.skipRequest();",
+                      "} else {",
+                      "  pm.sendRequest({ url: pm.environment.get('kitchenBaseUrl') + '/api/v1/pizzaiolo/orders', method: 'GET', header: { Accept: 'application/json' } }, (error, response) => {",
+                      "    let queue;",
+                      "    if (!error && response && response.code === 200) {",
+                      "      try { queue = response.json(); } catch (parseError) { error = parseError; }",
+                      "    }",
+                      "    const allowed = Array.isArray(queue) && queue.length > 0 && expected.includes(queue[0].orderId);",
+                      "    if (!allowed) {",
+                      "      console.error('Claim bloccato: controllare la coda e gli ordini dello scenario.');",
+                      "      pm.test('Claim bloccato: ordine dello scenario non in testa alla coda', () => { throw new Error(error ? error.message : 'Attendere la conferma o verificare gli altri ordini in coda'); });",
+                      "      pm.execution.skipRequest();",
+                      "    }",
+                      "  });",
+                      "}"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine preso in carico', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) {",
+                      "  const body = pm.response.json();",
+                      "  pm.test('Risposta di presa in carico valida', () => { pm.expect(body.orderId).to.be.a('string').and.not.empty; pm.expect(body.status).to.eql('IN_PREPARATION'); pm.expect(body.pizzas).to.be.an('array'); });",
+                      "  if (typeof body.orderId === 'string' && body.orderId) pm.environment.set('claimedOrderId', body.orderId);",
+                      "}",
+                      "if (pm.response.code === 204) pm.environment.unset('claimedOrderId');",
+                      "if (pm.response.code === 200) pm.test('Ordine appartenente allo scenario', () => pm.expect([pm.environment.get('orderId'), pm.environment.get('secondOrderId')]).to.include(pm.response.json().orderId));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders/claim-next"
+              }
+            },
+            {
+              "name": "Altro claim con ordine in preparazione - 409",
+              "description": "Da eseguire dopo un claim riuscito e prima del completamento.",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('claimedOrderId')) throw new Error('Prendere prima un ordine in carico.');",
+                      "if (pm.environment.get('claimedOrderId') !== pm.environment.get('orderId')) throw new Error('Il claim non appartiene allo scenario.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Un solo ordine in preparazione', () => { pm.response.to.have.status(409); pm.expect(pm.response.json().code).to.eql('ORDER_ALREADY_IN_PREPARATION'); });"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders/claim-next"
+              }
+            },
+            {
+              "name": "Completa ordine preso in carico",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('claimedOrderId')) throw new Error('Prendere prima un ordine in carico.');",
+                      "if (![pm.environment.get('orderId'), pm.environment.get('secondOrderId')].includes(pm.environment.get('claimedOrderId'))) throw new Error('Il claim non appartiene agli ordini dello scenario: completamento bloccato.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine completato', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) { const body = pm.response.json(); pm.test('ID e stato corretti', () => { pm.expect(body.orderId).to.eql(pm.environment.get('claimedOrderId')); pm.expect(body.status).to.eql('COMPLETED'); }); }"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders/{{claimedOrderId}}/complete"
+              }
+            }
+          ]
+        },
+        {
+          "name": "5 - Coda vuota e completamento ripetuto",
+          "description": "Crea e completa il proprio ordine, ripete il completamento e verifica il claim a coda vuota. La prima richiesta resetta le variabili operative Postman.",
+          "item": [
+            {
+              "name": "Crea primo ordine",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "['orderId', 'secondOrderId', 'claimedOrderId', 'idempotencyKey'].forEach(key => pm.environment.set(key, ''));",
+                      "console.log('Variabili scenario azzerate; URL e dati applicativi invariati.');",
+                      "pm.environment.unset('orderId');",
+                      "pm.environment.set('idempotencyKey', pm.variables.replaceIn('{{$guid}}'));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine accettato', () => pm.response.to.have.status(202));",
+                      "if (pm.response.code === 202) {",
+                      "  const body = pm.response.json();",
+                      "  pm.test('Risposta valida', () => { pm.expect(body.orderId).to.be.a('string').and.not.empty; pm.expect(body.status).to.eql('PENDING_CONFIRMATION'); });",
+                      "  if (typeof body.orderId === 'string' && body.orderId) pm.environment.set('orderId', body.orderId);",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{idempotencyKey}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"items\": [\n    { \"pizza\": \"Margherita\", \"quantity\": 2 },\n    { \"pizza\": \"Marinara\", \"quantity\": 1 }\n  ]\n}"
+                },
+                "url": "{{ordersBaseUrl}}/api/v1/orders"
+              },
+              "description": "\nAvviare lo scenario da questa richiesta: azzera le variabili operative Postman, non i dati del server."
+            },
+            {
+              "name": "Attendi stato CONFIRMED",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('orderId')) throw new Error('Creare prima il primo ordine.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Stato disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) { const body = pm.response.json(); pm.test('Ordine e stato validi', () => { pm.expect(body.orderId).to.eql(pm.environment.get('orderId')); pm.expect(['PENDING_CONFIRMATION', 'CONFIRMED', 'IN_PREPARATION', 'COMPLETED']).to.include(body.status); }); }",
+                      "if (pm.response.code === 200) pm.test('Stato atteso: CONFIRMED', () => pm.expect(pm.response.json().status).to.eql('CONFIRMED'));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{ordersBaseUrl}}/api/v1/orders/{{orderId}}"
+              },
+              "description": "Ripetere manualmente finche il test non passa: la propagazione e asincrona."
+            },
+            {
+              "name": "Visualizza coda",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Coda disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) {",
+                      "  const queue = pm.response.json();",
+                      "  pm.test('Ordini confermati con pizze e ingredienti', () => {",
+                      "    pm.expect(queue).to.be.an('array');",
+                      "    queue.forEach(order => { pm.expect(order.orderId).to.be.a('string'); pm.expect(order.status).to.eql('CONFIRMED'); pm.expect(order.pizzas).to.be.an('array'); order.pizzas.forEach(pizza => { pm.expect(pizza.name).to.be.a('string'); pm.expect(pizza.quantity).to.be.a('number').above(0); pm.expect(pizza.ingredients).to.be.an('array'); }); });",
+                      "  });",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders"
+              },
+              "description": ""
+            },
+            {
+              "name": "Prendi il prossimo ordine",
+              "description": "Verifica che il primo ordine in coda appartenga al caso prima del claim. Non eseguire insieme ad altri pizzaioli: la coda e condivisa.",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const expected = [pm.environment.get('orderId'), pm.environment.get('secondOrderId')].filter(Boolean);",
+                      "if (!expected.length) {",
+                      "  console.error('Claim bloccato: controllare la coda e gli ordini dello scenario.');",
+                      "  pm.test('Claim bloccato: creare prima gli ordini dello scenario', () => { throw new Error('Nessun ordine dello scenario'); });",
+                      "  pm.execution.skipRequest();",
+                      "} else {",
+                      "  pm.sendRequest({ url: pm.environment.get('kitchenBaseUrl') + '/api/v1/pizzaiolo/orders', method: 'GET', header: { Accept: 'application/json' } }, (error, response) => {",
+                      "    let queue;",
+                      "    if (!error && response && response.code === 200) {",
+                      "      try { queue = response.json(); } catch (parseError) { error = parseError; }",
+                      "    }",
+                      "    const allowed = Array.isArray(queue) && queue.length > 0 && expected.includes(queue[0].orderId);",
+                      "    if (!allowed) {",
+                      "      console.error('Claim bloccato: controllare la coda e gli ordini dello scenario.');",
+                      "      pm.test('Claim bloccato: ordine dello scenario non in testa alla coda', () => { throw new Error(error ? error.message : 'Attendere la conferma o verificare gli altri ordini in coda'); });",
+                      "      pm.execution.skipRequest();",
+                      "    }",
+                      "  });",
+                      "}"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine preso in carico', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) {",
+                      "  const body = pm.response.json();",
+                      "  pm.test('Risposta di presa in carico valida', () => { pm.expect(body.orderId).to.be.a('string').and.not.empty; pm.expect(body.status).to.eql('IN_PREPARATION'); pm.expect(body.pizzas).to.be.an('array'); });",
+                      "  if (typeof body.orderId === 'string' && body.orderId) pm.environment.set('claimedOrderId', body.orderId);",
+                      "}",
+                      "if (pm.response.code === 204) pm.environment.unset('claimedOrderId');",
+                      "if (pm.response.code === 200) pm.test('Ordine appartenente allo scenario', () => pm.expect([pm.environment.get('orderId'), pm.environment.get('secondOrderId')]).to.include(pm.response.json().orderId));"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders/claim-next"
+              }
+            },
+            {
+              "name": "Completa ordine preso in carico",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('claimedOrderId')) throw new Error('Prendere prima un ordine in carico.');",
+                      "if (![pm.environment.get('orderId'), pm.environment.get('secondOrderId')].includes(pm.environment.get('claimedOrderId'))) throw new Error('Il claim non appartiene agli ordini dello scenario: completamento bloccato.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Ordine completato', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) { const body = pm.response.json(); pm.test('ID e stato corretti', () => { pm.expect(body.orderId).to.eql(pm.environment.get('claimedOrderId')); pm.expect(body.status).to.eql('COMPLETED'); }); }"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders/{{claimedOrderId}}/complete"
+              }
+            },
+            {
+              "name": "Ripeti completamento",
+              "description": "Il completamento è idempotente: la risposta resta COMPLETED.",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "exec": [
+                      "if (!pm.environment.get('claimedOrderId')) throw new Error('Prendere prima un ordine in carico e completarlo.');"
+                    ],
+                    "type": "text/javascript"
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Completamento ripetibile', () => { pm.response.to.have.status(200); const body = pm.response.json(); pm.expect(body.orderId).to.eql(pm.environment.get('claimedOrderId')); pm.expect(body.status).to.eql('COMPLETED'); });"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders/{{claimedOrderId}}/complete"
+              }
+            },
+            {
+              "name": "Visualizza coda",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Coda disponibile', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) {",
+                      "  const queue = pm.response.json();",
+                      "  pm.test('Ordini confermati con pizze e ingredienti', () => {",
+                      "    pm.expect(queue).to.be.an('array');",
+                      "    queue.forEach(order => { pm.expect(order.orderId).to.be.a('string'); pm.expect(order.status).to.eql('CONFIRMED'); pm.expect(order.pizzas).to.be.an('array'); order.pizzas.forEach(pizza => { pm.expect(pizza.name).to.be.a('string'); pm.expect(pizza.quantity).to.be.a('number').above(0); pm.expect(pizza.ingredients).to.be.an('array'); }); });",
+                      "  });",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders"
+              }
+            },
+            {
+              "name": "Claim a coda vuota - 204",
+              "description": "Eseguire dopo il completamento del proprio ordine. Il claim viene bloccato se la coda non e vuota; un ordine gia in preparazione produce 409.",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.sendRequest({ url: pm.environment.get('kitchenBaseUrl') + '/api/v1/pizzaiolo/orders', method: 'GET', header: { Accept: 'application/json' } }, (error, response) => {",
+                      "  let queue;",
+                      "  if (!error && response && response.code === 200) {",
+                      "    try { queue = response.json(); } catch (parseError) { error = parseError; }",
+                      "  }",
+                      "  if (!Array.isArray(queue) || queue.length !== 0) {",
+                      "    console.error('Claim bloccato: controllare la coda e gli ordini dello scenario.');",
+                      "    pm.test('Claim bloccato: coda non vuota o non disponibile', () => { throw new Error(error ? error.message : 'La coda deve essere vuota'); });",
+                      "    pm.execution.skipRequest();",
+                      "  }",
+                      "});"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('La coda e vuota', () => pm.response.to.have.status(204));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{kitchenBaseUrl}}/api/v1/pizzaiolo/orders/claim-next"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -44,11 +44,54 @@ registrazione dei connettori vengono eseguite automaticamente.
 | Kitchen | `http://localhost:8081` |
 
 Le porte possono essere modificate tramite `ORDERS_PORT` e `KITCHEN_PORT` in `.env`.
-Per fermare i servizi senza cancellare i dati:
+Tutti i comandi seguenti si eseguono dalla root del repository.
 
-```sh
-docker compose down
+### Arresto dell'ambiente
+
+Per fermare i servizi mantenendo i volumi e i dati:
+
+**Windows — PowerShell**
+
+```powershell
+.\scripts\stop-local.ps1
 ```
+
+**Linux, macOS o Git Bash**
+
+```bash
+bash ./scripts/stop-local.sh
+```
+
+### Azzeramento dell'ambiente
+
+Per fermare i servizi e cancellare i volumi dell'ambiente locale:
+
+**Windows — PowerShell**
+
+```powershell
+.\scripts\reset-local.ps1
+```
+
+**Linux, macOS o Git Bash**
+
+```bash
+bash ./scripts/reset-local.sh
+```
+
+**Attenzione:** il reset cancella i dati dei database Orders e Kitchen e di
+Kafka. Lo script chiede di digitare `AZZERA` per confermare; qualsiasi altra
+risposta annulla l'operazione. Al successivo avvio i volumi vengono ricreati.
+
+### Test con Postman
+
+Importa in Postman la collection
+[`Awesome-Pizza.postman_collection.json`](postman/Awesome-Pizza.postman_collection.json)
+e l'environment
+[`Awesome-Pizza.local.postman_environment.json`](postman/Awesome-Pizza.local.postman_environment.json),
+poi seleziona **Awesome Pizza - locale**. Se necessario, aggiorna le variabili
+`ordersBaseUrl` e `kitchenBaseUrl` con le porte configurate.
+
+La collection propone **casi d'uso realistici** e **scenari tecnici**.
 
 ## API
 
@@ -219,14 +262,28 @@ restituisce `404 Not Found`; se non è in preparazione, `409 Conflict`.
 
 #### `GET /api/v1/pizzaiolo/orders/stream`
 
-Endpoint previsto per seguire la coda tramite SSE, **non ancora implementato**.
-Non richiede un body e attualmente restituisce:
+Apre uno stream SSE (`text/event-stream`). Non richiede un body. Invia subito
+un evento `queue` con la coda completa degli ordini confermati in attesa,
+incluse pizze e ingredienti; invia un nuovo snapshot quando la coda cambia.
+Se la coda è vuota, il dato è `[]`. Lo stream rappresenta lo stato corrente e
+non garantisce la consegna di ogni eventuale stato intermedio.
 
-**Output — `501 Not Implemented`**
+Per provarlo, aprire la richiesta in Postman con l'header
+`Accept: text/event-stream`, oppure usare:
 
-```json
-{
-  "code": "NOT_IMPLEMENTED",
-  "message": "Not implemented yet"
-}
+```sh
+curl -N -H "Accept: text/event-stream" http://localhost:8081/api/v1/pizzaiolo/orders/stream
+```
+
+La connessione rimane aperta: interromperla manualmente quando non serve più.
+Alla riconnessione viene inviato un nuovo snapshot della coda corrente.
+
+**Output — `200 OK`, esempio di eventi SSE**
+
+```text
+event:queue
+data:[{"orderId":"64b7af4f-3b3c-4ce1-8088-a447df61c795","status":"CONFIRMED","pizzas":[{"name":"Margherita","quantity":2,"ingredients":["Pomodoro San Marzano","Fior di latte","Basilico fresco","Olio extravergine d'oliva"]}]}]
+
+event:queue
+data:[]
 ```

@@ -95,11 +95,13 @@ class PizzaioloOrderControllerTest {
     }
 
     @Test
-    void streamReturnsJsonNotImplementedError() throws Exception {
+    void streamReturnsInitialEmptyQueue() throws Exception {
         mvc.perform(get("/api/v1/pizzaiolo/orders/stream").accept(MediaType.TEXT_EVENT_STREAM))
-                .andExpect(status().isNotImplemented())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.code").value("NOT_IMPLEMENTED"));
+                .andExpect(status().isOk())
+                .andExpect(request().asyncStarted())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("event:queue")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("data:[]")));
     }
 
     @Test
